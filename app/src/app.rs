@@ -19,11 +19,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod analyzer_page;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Programs,
     Games,
     Moved,
+    Analyzer,
     About,
 }
 
@@ -96,6 +99,7 @@ pub struct CharonApp {
     epic_running: bool,
     shared: Arc<Mutex<Shared>>,
     store: Arc<Store>,
+    analyzer: analyzer_page::Analyzer,
     _ticker: Task<()>,
 }
 
@@ -168,6 +172,7 @@ impl CharonApp {
             epic_running: false,
             shared,
             store,
+            analyzer: Default::default(),
             _ticker: ticker,
         };
         app.refresh();
@@ -189,7 +194,8 @@ impl CharonApp {
             self.refresh();
             alert(window, cx, "Charon fixed an unfinished move", notes.join("\n"));
         }
-        if dirty || finished || !notes.is_empty() {
+        let scanning = self.poll_scan();
+        if dirty || finished || scanning || !notes.is_empty() {
             cx.notify();
         }
     }
@@ -469,10 +475,11 @@ impl CharonApp {
                 ),
             )
             .child(
-                SidebarGroup::new("Move").child(SidebarMenu::new().children([
+                SidebarGroup::new("Storage").child(SidebarMenu::new().children([
                     self.nav_item("Programs", IconName::Package, Page::Programs, cx),
                     self.nav_item("Epic Games", IconName::Gamepad2, Page::Games, cx),
                     self.nav_item("Moved", IconName::ArrowLeftRight, Page::Moved, cx),
+                    self.nav_item("Disk Analyzer", IconName::ChartPie, Page::Analyzer, cx),
                 ])),
             )
             .child(SidebarGroup::new("Charon").child(SidebarMenu::new().child(self.nav_item("About", IconName::Info, Page::About, cx))))
@@ -698,12 +705,14 @@ impl Render for CharonApp {
             Page::Programs => ("Programs", "Folders in Program Files, biggest first. Pick a drive, then press Move."),
             Page::Games => ("Epic Games", "Games installed with the Epic Games Launcher, which has no move option of its own."),
             Page::Moved => ("Moved", "Everything Charon has moved. Move something back any time."),
+            Page::Analyzer => ("Disk Analyzer", "See what fills your drives: folders by size, a map of the space, the biggest files and file types."),
             Page::About => ("About Charon", "How moving works, and what Charon won't touch."),
         };
         let content: AnyElement = match self.page {
             Page::Programs => self.item_list(&self.programs, IconName::Package, "No programs found in Program Files.", cx),
             Page::Games => self.item_list(&self.games, IconName::Gamepad2, "No Epic Games games found.", cx),
             Page::Moved => self.moved_list(cx),
+            Page::Analyzer => self.analyzer_page(cx),
             Page::About => self.about(cx).into_any_element(),
         };
         let show_picker = matches!(self.page, Page::Programs | Page::Games) || (self.page == Page::Moved && !self.moves.is_empty());
