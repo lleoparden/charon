@@ -1,0 +1,233 @@
+//! PC Health page: live CPU/memory, disks, graphics, battery and plain-language findings.
+
+use super::*;
+use charon_core::health::{self, Battery, DiskHealth, Finding, Gpu, Monitor, Severity, Snapshot};
+use std::collections::VecDeque;
+use std::time::Instant;
+
+const HISTORY: usize = 60;
+
+#[derive(Default)]
+struct Slow {
+    disks: Vec<DiskHealth>,
+    gpus: Vec<Gpu>,
+    battery: Option<Battery>,
+    done: bool,
+}
+
+pub(super) struct Health {
+    monitor: Monitor,
+    latest: Snapshot,
+    cpu: VecDeque<f32>,
+    mem: VecDeque<f32>,
+    last: Option<Instant>,
+    /// WMI data, read once on a worker thread.
+    slow: Arc<Mutex<Slow>>,
+    started: bool,
+}
+
+impl Default for Health {
+    fn default() -> Self {
+        Self { monitor: Monitor::new(), latest: Snapshot::default(), cpu: VecDeque::new(), mem: VecDeque::new(), last: None, slow: Default::default(), started: false }
+    }
+}
+
+fn uptime(secs: u64) -> String {
+    let (d, h, m) = (secs / 86400, secs / 3600 % 24, secs / 60 % 60);
+    if d > 0 { format!("{d} d {h} h") } else if h > 0 { format!("{h} h {m} min") } else { format!("{m} min") }
+}
+
+impl CharonApp {
+    /// Called by the ticker while the Health page is open: one sample per second.
+    pub(super) fn poll_health(&mut self) -> bool {
+        if self.page != Page::Health {
+            return false;
+        }
+        let h = &mut self.health;
+        if !h.started {
+            h.started = true;
+            let slow = h.slow.clone();
+            std::thread::spawn(move || {
+                let (disks, gpus, battery) = (health::disk_health(), health::gpus(), health::battery());
+                *slow.lock().unwrap() = Slow { disks, gpus, battery, done: true };
+            });
+        }
+        if h.last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return false;
+        }
+        h.last = Some(Instant::now());
+        h.latest = h.monitor.sample();
+        let mem_pct = h.latest.mem_used as f32 * 100. / h.latest.mem_total.max(1) as f32;
+        for (q, v) in [(&mut h.cpu, h.latest.cpu_usage), (&mut h.mem, mem_pct)] {
+            q.push_back(v);
+            if q.len() > HISTORY {
+                q.pop_front();
+            }
+        }
+        true
+    }
+
+    fn card(&self, title: &str, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        v_flex()
+            .gap_2()
+            .p_4()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(theme.muted_foreground).child(title.to_uppercase()))
+    }
+
+    fn sparkline(values: &VecDeque<f32>, color: Hsla, track: Hsla) -> Div {
+        let mut bars: Vec<Div> = (0..HISTORY.saturating_sub(values.len())).map(|_| div().flex_1().h(px(1.)).bg(track)).collect();
+        bars.extend(values.iter().map(|v| div().flex_1().h(relative((v / 100.).clamp(0.02, 1.0))).rounded_t(px(1.)).bg(color)));
+        h_flex().h(px(44.)).w_full().items_end().gap(px(1.)).children(bars)
+    }
+
+    fn finding_row(&self, f: &Finding, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let (icon, color) = match f.severity {
+            Severity::Good => (IconName::CircleCheck, theme.success),
+            Severity::Tip => (IconName::Lightbulb, theme.info),
+            Severity::Warning => (IconName::TriangleAlert, theme.warning),
+        };
+        let target = match f.action {
+            "cleanup" => Some((Page::Cleanup, "Open Cleanup")),
+            "programs" => Some((Page::Programs, "Move programs")),
+            "analyzer" => Some((Page::Analyzer, "Open Disk Analyzer")),
+            "startup" => Some((Page::Startup, "Open Startup")),
+            _ => None,
+        };
+        h_flex()
+            .gap_3()
+            .items_center()
+            .child(Icon::new(icon).text_color(color))
+            .child(div().flex_1().text_sm().child(f.text.clone()))
+            .children(target.map(|(page, label)| {
+                Button::new(SharedString::from(format!("finding-{i}"))).small().outline().label(label).on_click(cx.listener(move |this, _, _, cx| {
+                    this.page = page;
+                    this.refresh();
+                    cx.notify();
+                }))
+            }))
+            .into_any_element()
+    }
+
+    pub(super) fn health_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let s = self.health.latest.clone();
+        let slow = self.health.slow.lock().unwrap();
+        let (disks, gpus, battery, slow_done) = (slow.disks.clone(), slow.gpus.clone(), slow.battery.clone(), slow.done);
+        drop(slow);
+        let mem_pct = s.mem_used as f32 * 100. / s.mem_total.max(1) as f32;
+        let big = |t: String| div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(t);
+        let small = |t: String| div().text_xs().text_color(theme.muted_foreground).truncate().child(t);
+
+        let cpu = self
+            .card("Processor", cx)
+            .min_w_0()
+            .flex_1()
+            .child(big(format!("{:.0}%", s.cpu_usage)))
+            .child(small(format!("{} · {} cores, {} threads", s.cpu_name, s.cores, s.threads)))
+            .child(Self::sparkline(&self.health.cpu, theme.primary, theme.secondary));
+        let mem = self
+            .card("Memory", cx)
+            .min_w_0()
+            .flex_1()
+            .child(big(format!("{:.0}%", mem_pct)))
+            .child(small(format!("{} of {} in use · page file {} of {}", fmt_size(s.mem_used), fmt_size(s.mem_total), fmt_size(s.swap_used), fmt_size(s.swap_total))))
+            .child(Self::sparkline(&self.health.mem, theme.info, theme.secondary));
+        let sys = self
+            .card("System", cx)
+            .min_w_0()
+            .flex_1()
+            .child(big(uptime(s.uptime_secs)))
+            .child(small(format!("up since the last restart · {} · {}", s.os, s.host)));
+
+        let drives = self.drives.clone();
+        let findings = health::findings(&s, &drives, &disks, battery.as_ref());
+        let mut check = self.card("Health check", cx);
+        for (i, f) in findings.iter().enumerate() {
+            check = check.child(self.finding_row(f, i, cx));
+        }
+        if !slow_done {
+            check = check.child(small("Reading disk health…".into()));
+        }
+
+        let mut disk_card = self.card("Disks", cx);
+        for d in &disks {
+            let color = match d.health.as_str() {
+                "Healthy" => theme.success,
+                "Unknown" => theme.muted_foreground,
+                _ => theme.warning,
+            };
+            let mut extra = vec![];
+            if let Some(t) = d.temp_c {
+                extra.push(format!("{t} °C"));
+            }
+            if let Some(w) = d.wear {
+                extra.push(format!("{w}% worn"));
+            }
+            if let Some(h) = d.power_on_hours {
+                extra.push(format!("{} h powered on", h));
+            }
+            if extra.is_empty() && !self.admin {
+                extra.push("run as admin for temperature and wear".into());
+            }
+            disk_card = disk_card.child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(Icon::new(IconName::HardDrive).text_color(theme.muted_foreground))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_sm().truncate().child(d.name.clone()))
+                            .child(small([format!("{} {}", d.media, d.bus).trim().to_string(), fmt_size(d.size)].into_iter().chain(extra.clone()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · "))),
+                    )
+                    .child(div().text_sm().text_color(color).child(d.health.clone())),
+            );
+        }
+        for dr in &drives {
+            let used = dr.total.saturating_sub(dr.free);
+            let pct = used as f32 / dr.total.max(1) as f32;
+            disk_card = disk_card.child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(div().w(px(140.)).text_sm().truncate().child(if dr.label.is_empty() { format!("{}:", dr.letter) } else { format!("{}: {}", dr.letter, dr.label) }))
+                    .child(div().flex_1().h(px(6.)).rounded_full().bg(theme.secondary).child(div().h_full().rounded_full().bg(if pct > 0.9 { theme.warning } else { theme.primary }).w(relative(pct))))
+                    .child(div().w(px(170.)).text_xs().text_right().text_color(theme.muted_foreground).child(format!("{} free of {}", fmt_size(dr.free), fmt_size(dr.total)))),
+            );
+        }
+
+        let mut gfx = self.card("Graphics", cx).flex_1();
+        for g in &gpus {
+            gfx = gfx.child(v_flex().child(div().text_sm().child(g.name.clone())).child(small(format!("driver {}", g.driver))));
+        }
+        let power = battery.map(|b| {
+            let mut c = self.card("Battery", cx).flex_1().child(big(format!("{}%", b.charge)));
+            if let Some(cap) = b.capacity_pct {
+                c = c.child(small(format!("holds {cap}% of its original charge")));
+            }
+            c
+        });
+
+        div()
+            .id("health")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(
+                v_flex()
+                    .gap_3()
+                    .pb_4()
+                    .child(h_flex().gap_3().child(cpu).child(mem).child(sys))
+                    .child(check)
+                    .child(disk_card)
+                    .child(h_flex().gap_3().child(gfx).children(power)),
+            )
+            .into_any_element()
+    }
+}

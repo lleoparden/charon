@@ -22,6 +22,8 @@ use std::time::Duration;
 mod analyzer_page;
 mod uninstall_page;
 mod cleanup_page;
+mod health_page;
+mod startup_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -31,6 +33,8 @@ enum Page {
     Analyzer,
     Uninstaller,
     Cleanup,
+    Health,
+    Startup,
     About,
 }
 
@@ -106,6 +110,8 @@ pub struct CharonApp {
     analyzer: analyzer_page::Analyzer,
     uninstaller: uninstall_page::Uninstaller,
     cleanup: cleanup_page::Cleanup,
+    health: health_page::Health,
+    startup: startup_page::Startup,
     _ticker: Task<()>,
 }
 
@@ -181,6 +187,8 @@ impl CharonApp {
             analyzer: Default::default(),
             uninstaller: uninstall_page::Uninstaller::new(window, cx),
             cleanup: Default::default(),
+            health: Default::default(),
+            startup: Default::default(),
             _ticker: ticker,
         };
         app.refresh();
@@ -206,7 +214,7 @@ impl CharonApp {
             self.refresh();
             alert(window, cx, "Charon fixed an unfinished move", notes.join("\n"));
         }
-        let scanning = self.poll_scan() | self.poll_review();
+        let scanning = self.poll_scan() | self.poll_review() | self.poll_health();
         if dirty || finished || scanning || !notes.is_empty() {
             cx.notify();
         }
@@ -495,7 +503,11 @@ impl CharonApp {
                     self.nav_item("Cleanup", IconName::Sparkles, Page::Cleanup, cx),
                 ])),
             )
-            .child(SidebarGroup::new("Apps").child(SidebarMenu::new().child(self.nav_item("Uninstaller", IconName::PackageX, Page::Uninstaller, cx))))
+            .child(SidebarGroup::new("Apps").child(SidebarMenu::new().children([
+                self.nav_item("Uninstaller", IconName::PackageX, Page::Uninstaller, cx),
+                self.nav_item("Startup", IconName::Rocket, Page::Startup, cx),
+            ])))
+            .child(SidebarGroup::new("System").child(SidebarMenu::new().child(self.nav_item("PC Health", IconName::Activity, Page::Health, cx))))
             .child(SidebarGroup::new("Charon").child(SidebarMenu::new().child(self.nav_item("About", IconName::Info, Page::About, cx))))
             .footer(SidebarFooter::new().when_some(system, |this, c| {
                 let used = c.total.saturating_sub(c.free);
@@ -722,6 +734,8 @@ impl Render for CharonApp {
             Page::Analyzer => ("Disk Analyzer", "See what fills your drives: folders by size, a map of the space, the biggest files and file types."),
             Page::Uninstaller => ("Uninstaller", "Remove programs completely: their own uninstaller first, then the files and registry entries they leave behind."),
             Page::Cleanup => ("Cleanup", "Free space taken by temp files, caches, crash dumps and old update files."),
+            Page::Health => ("PC Health", "How your PC is doing: processor, memory, disks, graphics and battery, with tips."),
+            Page::Startup => ("Startup", "Programs that start with Windows. Fewer of them means a faster start and more free memory."),
             Page::About => ("About Charon", "How moving works, and what Charon won't touch."),
         };
         let content: AnyElement = match self.page {
@@ -731,6 +745,8 @@ impl Render for CharonApp {
             Page::Analyzer => self.analyzer_page(cx),
             Page::Uninstaller => self.uninstall_page(cx),
             Page::Cleanup => self.cleanup_page(cx),
+            Page::Health => self.health_page(cx),
+            Page::Startup => self.startup_page(cx),
             Page::About => self.about(cx).into_any_element(),
         };
         let show_picker = matches!(self.page, Page::Programs | Page::Games) || (self.page == Page::Moved && !self.moves.is_empty());
