@@ -5,6 +5,11 @@ mod app;
 use gpui_kit::*;
 
 fn main() {
+    // Moving Program Files needs admin. GPUI already embeds an "asInvoker" manifest,
+    // so ask for elevation by relaunching; if the user declines, run with a warning.
+    if !charon_core::is_admin() && std::env::var_os("CHARON_TEST_ROOT").is_none() && charon_core::relaunch_as_admin() {
+        return;
+    }
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(|cx| {
         gpui_kit::init(cx);
         gpui_kit::component::Theme::sync_system_appearance(None, cx);

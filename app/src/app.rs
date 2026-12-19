@@ -435,11 +435,14 @@ impl CharonApp {
             .children(self.drives.iter().map(|d| {
                 let letter = d.letter;
                 let label = if d.label.is_empty() { format!("{letter}:  {} free", fmt_size(d.free)) } else { format!("{letter}: {}  ·  {} free", d.label, fmt_size(d.free)) };
-                Button::new(SharedString::from(format!("drive-{letter}")))
+                let chosen = self.target == Some(letter);
+                let button = Button::new(SharedString::from(format!("drive-{letter}")));
+                let button = if chosen { button.primary() } else { button.outline() };
+                button
                     .small()
-                    .icon(Icon::new(IconName::HardDrive))
+                    .icon(Icon::new(if chosen { IconName::CircleCheck } else { IconName::HardDrive }))
                     .label(label)
-                    .selected(self.target == Some(letter))
+                    .selected(chosen)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.target = Some(letter);
                         cx.notify();

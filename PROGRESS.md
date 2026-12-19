@@ -11,12 +11,12 @@ Read this first after any break. Design: docs/superpowers/specs/2026-12-20-charo
 
 ## Steps
 - [x] 1. Design doc, git init
-- [ ] 2. Workspace: `crates/charon-core` (engine, no UI) + `app` (GPUI). Spike GPUI build compiles & opens a Mica window.
+- [x] 2. Workspace: `crates/charon-core` (engine, no UI) + `app` (GPUI). Spike GPUI build compiles & opens a Mica window.
 - [x] 3. Core: scan Program Files (sizes), system-folder blocklist, drives + free space
 - [x] 4. Core: move engine (copy, verify, rename, junction, delete-without-follow, rollback) + tests on temp dirs
 - [x] 5. Core: move back, moves.json record, startup recovery + tests
 - [x] 6. Core: busy-process check, Epic manifests (Manifests + Pending) + tests with fake manifests
-- [ ] 7. App: sidebar (Programs / Epic Games / Moved / About), lists, drive picker, progress, confirm dialogs
+- [x] 7. App: sidebar (Programs / Epic Games / Moved / About), lists, drive picker, progress, confirm dialogs
 - [ ] 8. Admin manifest, icon, release build
 - [ ] 9. End-to-end test with dummy apps C:\CharonTest -> E:\CharonTest and back (CLI test harness)
 - [ ] 10. README, push private repo, GitHub release with exe
@@ -25,3 +25,8 @@ Read this first after any break. Design: docs/superpowers/specs/2026-12-20-charo
 ## Notes / log
 - Rust updated 1.99 -> 1.100.1 (gpui-macros needs it).
 - Core: 23 tests pass (cargo test -p charon-core --target-dir target\core).
+- DON'T edit source files via PowerShell Get-Content/Set-Content (PS 5.1 mangles UTF-8). Use Edit/Write tools or bash sed.
+- GUI E2E passed (2026-12-20 ~01:30): CHARON_TEST_ROOT="C:\CharonTest\Program Files" -> moved Dummy App + Dummy Game (fake Epic manifest
+  in C:\CharonTest\EpicManifests) to E:\Charon\... and back via real clicks. Helpers in scratchpad: shot.ps1, click.ps1, make-fixtures.ps1.
+- Mica: Root + dialogs both paint tokens.background, so transparent bg would make dialogs see-through. Kept opaque.
+- Blocked "Microsoft" (Edge/WebView2) and "Microsoft Office"; driver vendors get a caution line in the confirm dialog.
