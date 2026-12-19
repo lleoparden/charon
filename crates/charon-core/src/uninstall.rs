@@ -452,7 +452,8 @@ pub fn remove_leftovers(items: &[Leftover], backup_dir: &Path) -> RemoveReport {
             rep.freed += files.iter().map(|f| f.1).sum::<u64>();
             // A publisher folder left empty goes too (remove_dir only removes empty folders).
             for p in &paths {
-                if let Some(parent) = p.parent().filter(|pp| is_safe_path(pp)) {
+                let generic = |pp: &Path| pp.file_name().is_some_and(|n| GENERIC.contains(&norm(&n.to_string_lossy()).as_str()));
+                if let Some(parent) = p.parent().filter(|pp| is_safe_path(pp) && !generic(pp)) {
                     let _ = fs::remove_dir(parent);
                 }
             }
