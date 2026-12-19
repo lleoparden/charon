@@ -327,3 +327,9 @@ impl CharonApp {
             .into_any_element()
     }
 }
+
+impl CharonApp {
+    pub(super) fn uninstaller_loaded(&self) -> bool {
+        self.uninstaller.loaded
+    }
+}

@@ -30,9 +30,9 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - NOTE: user's REAL Jarvis is moved to E:\Charon\Program Files\Jarvis (real state in C:\ProgramData\Charon\state.json). Never touch.
   In tests check E:\Charon\CharonTest, not E:\Charon.
 - [x] P1. Relocate a moved item to another drive (re-point the one junction, no chains) + recovery + tests
-- [ ] P2. Sidebar sections: Storage / Apps / System; split app.rs into page modules
-- [ ] P3. Disk analyzer (WizTree-like): drive scan, folder tree by size, treemap, largest files, file types
-- [ ] P4. Uninstaller: registry list, run uninstaller, leftover scan (folders, AppData, ProgramData, registry), delete to Recycle Bin + .reg backup
+- [x] P2. Sidebar sections (Storage / Apps / Charon); new pages live in app/src/app/<page>.rs as `impl CharonApp` blocks
+- [x] P3. Disk analyzer: C: 1.2M files in ~5 s (non-admin). GUI tested (tree, treemap drill-down, largest files, types)
+- [x] P4. Uninstaller: GUI-tested on "Charon Dummy App" (scratchpad\make-dummy-install.ps1). Test mode lists only "Charon Dummy*" apps.
 - [ ] P5. Cleanup: temp, Windows Update cache, browser caches, thumbnails, crash dumps, Recycle Bin
 - [ ] P6. Health: CPU/RAM/disks/SMART/battery/uptime/OS
 - [ ] P7. Startup manager: Run keys + Startup folders, enable/disable via StartupApproved

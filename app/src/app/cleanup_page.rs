@@ -1,0 +1,172 @@
+//! Cleanup page: junk categories with sizes, tick and clean.
+
+use super::*;
+use charon_core::cleanup::{self, Target};
+use gpui_kit::component::checkbox::Checkbox;
+
+#[derive(Default)]
+pub(super) struct Cleanup {
+    targets: Vec<Target>,
+    chosen: Vec<bool>,
+    /// Filled in by a worker thread; None while measuring.
+    sizes: Arc<Mutex<Vec<Option<u64>>>>,
+    loaded: bool,
+}
+
+fn current_targets() -> Vec<Target> {
+    match test_root() {
+        Some(r) => cleanup::test_targets(&r.with_file_name("Caches")),
+        None => cleanup::targets(),
+    }
+}
+
+impl CharonApp {
+    fn measure_junk(&mut self) {
+        let targets = current_targets();
+        let c = &mut self.cleanup;
+        c.chosen = targets.iter().map(|t| t.default_on && (!t.admin || self.admin)).collect();
+        *c.sizes.lock().unwrap() = vec![None; targets.len()];
+        c.targets = targets.clone();
+        c.loaded = true;
+        let (sizes, shared) = (c.sizes.clone(), self.shared.clone());
+        std::thread::spawn(move || {
+            for (i, t) in targets.iter().enumerate() {
+                let b = cleanup::measure(t);
+                sizes.lock().unwrap()[i] = Some(b);
+                shared.lock().unwrap().dirty = true;
+            }
+        });
+    }
+
+    fn chosen_bytes(&self) -> u64 {
+        let sizes = self.cleanup.sizes.lock().unwrap();
+        self.cleanup.chosen.iter().zip(sizes.iter()).filter(|(on, _)| **on).filter_map(|(_, s)| *s).sum()
+    }
+
+    fn confirm_clean(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen: Vec<Target> = self.cleanup.targets.iter().zip(&self.cleanup.chosen).filter(|(_, on)| **on).map(|(t, _)| t.clone()).collect();
+        if chosen.is_empty() {
+            return;
+        }
+        let names = chosen.iter().map(|t| t.name).collect::<Vec<_>>().join(", ");
+        let title: SharedString = format!("Clean {}?", fmt_size(self.chosen_bytes())).into();
+        let desc: SharedString = format!("Charon will permanently delete: {names}.\n\nFiles that are in use are skipped. Close your browsers first if browser caches are ticked.").into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, chosen) = (entity.clone(), chosen.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("Clean").show_cancel(true).on_ok(move |_, _, cx| {
+                let chosen = chosen.clone();
+                let _ = entity.update(cx, |this, cx| this.start_clean(chosen, cx));
+                true
+            })
+        });
+    }
+
+    fn start_clean(&mut self, chosen: Vec<Target>, cx: &mut Context<Self>) {
+        self.start_job("Cleaning up".into(), "Couldn't clean", cx, move |report, cancel| {
+            let (mut freed, mut files, mut skipped) = (0u64, 0u64, 0u64);
+            for (i, t) in chosen.iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                report(i as f32 * 100. / chosen.len() as f32, format!("Cleaning {}…", t.name), true);
+                let r = cleanup::clean(t, cancel);
+                freed += r.freed;
+                files += r.files;
+                skipped += r.skipped;
+            }
+            let plural = |n: u64, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
+            let mut body = format!("Freed {} ({}).", fmt_size(freed), plural(files, "file", "files"));
+            if skipped > 0 {
+                body.push_str(&format!(" {} in use or too new, so kept.", plural(skipped, "file was", "files were")));
+            }
+            Ok(Done { title: "Cleanup done".into(), body })
+        });
+    }
+
+    pub(super) fn cleanup_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if !self.cleanup.loaded {
+            self.measure_junk();
+        }
+        let theme = cx.theme().clone();
+        let busy = self.busy();
+        let sizes = self.cleanup.sizes.lock().unwrap().clone();
+        let measuring = sizes.iter().any(|s| s.is_none());
+        let total: u64 = sizes.iter().flatten().sum();
+        let rows: Vec<AnyElement> = self
+            .cleanup
+            .targets
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let locked = t.admin && !self.admin;
+                let on = self.cleanup.chosen.get(i).copied().unwrap_or(false);
+                let size = match sizes.get(i).copied().flatten() {
+                    _ if locked => "needs admin".to_string(),
+                    Some(b) => fmt_size(b),
+                    None => "measuring…".into(),
+                };
+                h_flex()
+                    .w_full()
+                    .gap_3()
+                    .items_center()
+                    .px_4()
+                    .py_3()
+                    .rounded(theme.radius_lg)
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(
+                        Checkbox::new(SharedString::from(format!("junk-{}", t.id))).checked(on && !locked).disabled(locked || busy).on_change(cx.listener(move |this, v: &bool, _, cx| {
+                            if let Some(c) = this.cleanup.chosen.get_mut(i) {
+                                *c = *v;
+                            }
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(t.name))
+                            .child(div().text_xs().text_color(theme.muted_foreground).child(t.about)),
+                    )
+                    .child(div().w(px(100.)).text_sm().text_right().text_color(if locked { theme.muted_foreground } else { theme.foreground }).child(size))
+                    .into_any_element()
+            })
+            .collect();
+        let chosen = self.chosen_bytes();
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .gap_3()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(div().text_sm().text_color(theme.muted_foreground).child(if measuring { "Measuring…".to_string() } else { format!("{} can be cleaned", fmt_size(total)) }))
+                    .child(Button::new("junk-refresh").small().ghost().icon(Icon::new(IconName::RefreshCw)).tooltip("Measure again").disabled(busy).on_click(cx.listener(|this, _, _, cx| {
+                        this.measure_junk();
+                        cx.notify();
+                    }))),
+            )
+            .child(div().id("junk-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().children(rows)))
+            .child(
+                h_flex().pb_4().child(
+                    Button::new("clean-now")
+                        .primary()
+                        .icon(Icon::new(IconName::Sparkles))
+                        .label(format!("Clean {}", fmt_size(chosen)))
+                        .disabled(busy || chosen == 0)
+                        .on_click(cx.listener(|this, _, window, cx| this.confirm_clean(window, cx))),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// After a cleanup job, sizes are stale: measure again.
+    pub(super) fn after_clean(&mut self) {
+        if self.cleanup.loaded {
+            self.measure_junk();
+        }
+    }
+}

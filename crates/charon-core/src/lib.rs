@@ -3,6 +3,7 @@
 
 pub mod analyzer;
 pub mod busy;
+pub mod cleanup;
 pub mod drives;
 pub mod epic;
 pub mod fsutil;

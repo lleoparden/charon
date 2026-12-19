@@ -21,6 +21,7 @@ use std::time::Duration;
 
 mod analyzer_page;
 mod uninstall_page;
+mod cleanup_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -29,6 +30,7 @@ enum Page {
     Moved,
     Analyzer,
     Uninstaller,
+    Cleanup,
     About,
 }
 
@@ -103,6 +105,7 @@ pub struct CharonApp {
     store: Arc<Store>,
     analyzer: analyzer_page::Analyzer,
     uninstaller: uninstall_page::Uninstaller,
+    cleanup: cleanup_page::Cleanup,
     _ticker: Task<()>,
 }
 
@@ -177,6 +180,7 @@ impl CharonApp {
             store,
             analyzer: Default::default(),
             uninstaller: uninstall_page::Uninstaller::new(window, cx),
+            cleanup: Default::default(),
             _ticker: ticker,
         };
         app.refresh();
@@ -192,6 +196,10 @@ impl CharonApp {
         drop(s);
         if let Some(job) = job {
             self.refresh();
+            self.after_clean();
+            if self.uninstaller_loaded() {
+                self.load_apps();
+            }
             self.show_result(job, window, cx);
         }
         if !notes.is_empty() {
@@ -484,6 +492,7 @@ impl CharonApp {
                     self.nav_item("Epic Games", IconName::Gamepad2, Page::Games, cx),
                     self.nav_item("Moved", IconName::ArrowLeftRight, Page::Moved, cx),
                     self.nav_item("Disk Analyzer", IconName::ChartPie, Page::Analyzer, cx),
+                    self.nav_item("Cleanup", IconName::Sparkles, Page::Cleanup, cx),
                 ])),
             )
             .child(SidebarGroup::new("Apps").child(SidebarMenu::new().child(self.nav_item("Uninstaller", IconName::PackageX, Page::Uninstaller, cx))))
@@ -712,6 +721,7 @@ impl Render for CharonApp {
             Page::Moved => ("Moved", "Everything Charon has moved. Move something back any time."),
             Page::Analyzer => ("Disk Analyzer", "See what fills your drives: folders by size, a map of the space, the biggest files and file types."),
             Page::Uninstaller => ("Uninstaller", "Remove programs completely: their own uninstaller first, then the files and registry entries they leave behind."),
+            Page::Cleanup => ("Cleanup", "Free space taken by temp files, caches, crash dumps and old update files."),
             Page::About => ("About Charon", "How moving works, and what Charon won't touch."),
         };
         let content: AnyElement = match self.page {
@@ -720,6 +730,7 @@ impl Render for CharonApp {
             Page::Moved => self.moved_list(cx),
             Page::Analyzer => self.analyzer_page(cx),
             Page::Uninstaller => self.uninstall_page(cx),
+            Page::Cleanup => self.cleanup_page(cx),
             Page::About => self.about(cx).into_any_element(),
         };
         let show_picker = matches!(self.page, Page::Programs | Page::Games) || (self.page == Page::Moved && !self.moves.is_empty());
