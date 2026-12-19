@@ -22,7 +22,21 @@ Read this first after any break. Design: docs/superpowers/specs/2026-12-20-charo
 - [x] 10. README, push private repo, GitHub release with exe (https://github.com/lleoparden/charon/releases/tag/v0.1.0)
 - [x] 11. Final report to user, delete cron job
 
-## STATUS: DONE (2026-12-20)
+## STATUS: v0.1.0 DONE (2026-12-20). User tested a real move + move back: worked.
+
+## Phase 2 (user: "all in one tool, same workflow, keep adding until I stop you")
+Rules: deletes go to Recycle Bin; registry keys exported to %ProgramData%\Charon\backups\*.reg before removal.
+Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\CharonTest*).
+- NOTE: user's REAL Jarvis is moved to E:\Charon\Program Files\Jarvis (real state in C:\ProgramData\Charon\state.json). Never touch.
+  In tests check E:\Charon\CharonTest, not E:\Charon.
+- [x] P1. Relocate a moved item to another drive (re-point the one junction, no chains) + recovery + tests
+- [ ] P2. Sidebar sections: Storage / Apps / System; split app.rs into page modules
+- [ ] P3. Disk analyzer (WizTree-like): drive scan, folder tree by size, treemap, largest files, file types
+- [ ] P4. Uninstaller: registry list, run uninstaller, leftover scan (folders, AppData, ProgramData, registry), delete to Recycle Bin + .reg backup
+- [ ] P5. Cleanup: temp, Windows Update cache, browser caches, thumbnails, crash dumps, Recycle Bin
+- [ ] P6. Health: CPU/RAM/disks/SMART/battery/uptime/OS
+- [ ] P7. Startup manager: Run keys + Startup folders, enable/disable via StartupApproved
+- [ ] P8+. Research similar tools, add next
 
 ## Notes / log
 - Rust updated 1.99 -> 1.100.1 (gpui-macros needs it).

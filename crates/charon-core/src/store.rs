@@ -29,12 +29,16 @@ pub struct MoveRecord {
 pub enum OpKind {
     MoveOut,
     MoveBack,
+    /// Files move from `record.dest` to `new_dest`; the junction is re-pointed.
+    Relocate,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Op {
     pub kind: OpKind,
     pub record: MoveRecord,
+    #[serde(default)]
+    pub new_dest: Option<PathBuf>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Default, Clone)]

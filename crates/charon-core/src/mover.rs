@@ -130,7 +130,7 @@ pub fn move_out(
         bytes: stats.bytes,
         moved_at: now_secs(),
     };
-    store.update(|s| s.in_progress = Some(Op { kind: OpKind::MoveOut, record: record.clone() }))?;
+    store.update(|s| s.in_progress = Some(Op { kind: OpKind::MoveOut, record: record.clone(), new_dest: None }))?;
 
     // Phase 1: copy and verify. Original untouched; on failure drop the copy.
     let copied = (|| -> Result<()> {
@@ -203,7 +203,7 @@ pub fn move_back(store: &Store, record: &MoveRecord, progress: &mut dyn FnMut(Ph
     }
     check_space(source, stats.bytes)?;
     check_not_busy(&[dest, source])?;
-    store.update(|s| s.in_progress = Some(Op { kind: OpKind::MoveBack, record: record.clone() }))?;
+    store.update(|s| s.in_progress = Some(Op { kind: OpKind::MoveBack, record: record.clone(), new_dest: None }))?;
 
     let copied = (|| -> Result<()> {
         let mut done = 0u64;
@@ -245,6 +245,82 @@ pub fn move_back(store: &Store, record: &MoveRecord, progress: &mut dyn FnMut(Ph
     let warning = delete_tree(dest).err().map(|e| format!("Moved back, but the copy at {} could not be deleted ({e:#}). You can delete it by hand.", dest.display()));
     remove_empty_parents(dest);
     Ok(Outcome { record: record.clone(), warning })
+}
+
+/// Moves an already-moved folder to another drive. The one junction at
+/// `record.source` is re-pointed (never chained), and the old copy is deleted.
+pub fn relocate(store: &Store, record: &MoveRecord, new_dest: &Path, progress: &mut dyn FnMut(Phase), cancel: &AtomicBool) -> Result<Outcome> {
+    progress(Phase::Checking);
+    no_journal(store)?;
+    let (source, dest) = (record.source.as_path(), record.dest.as_path());
+    if !is_link_to(source, dest) {
+        bail!("{} is no longer a Charon link to {}. Nothing was changed.", source.display(), dest.display());
+    }
+    if !is_real_dir(dest) {
+        bail!("The moved files are missing at {}. Is that drive connected?", dest.display());
+    }
+    // Which drives make sense (not the current one, not the original) is the UI's call.
+    let partial = with_suffix(new_dest, PARTIAL);
+    for p in [new_dest, &partial] {
+        if exists(p) {
+            bail!("{} already exists. Remove or rename it first.", p.display());
+        }
+    }
+    let stats = tree_stats(dest)?;
+    if stats.links > 0 {
+        bail!("The moved folder now contains links, which Charon doesn't move.");
+    }
+    check_space(new_dest, stats.bytes)?;
+    check_not_busy(&[dest, source])?;
+    store.update(|s| s.in_progress = Some(Op { kind: OpKind::Relocate, record: record.clone(), new_dest: Some(new_dest.to_path_buf()) }))?;
+
+    let copied = (|| -> Result<()> {
+        if let Some(parent) = new_dest.parent() {
+            fs::create_dir_all(parent).with_context(|| format!("Cannot create {}", parent.display()))?;
+        }
+        let mut done = 0u64;
+        progress(Phase::Copying { done, total: stats.bytes });
+        copy_tree(dest, &partial, &mut |n| {
+            done += n;
+            progress(Phase::Copying { done, total: stats.bytes });
+        }, cancel)?;
+        progress(Phase::Verifying);
+        verify_copy(dest, &partial)?;
+        progress(Phase::Switching);
+        fs::rename(&partial, new_dest).with_context(|| format!("Cannot rename copy to {}", new_dest.display()))
+    })();
+    if let Err(e) = copied {
+        drop_partial(&partial);
+        clear_journal(store)?;
+        return Err(e);
+    }
+
+    // Re-point the junction: remove the link (never the files), then link to the new copy.
+    if let Err(e) = fs::remove_dir(source) {
+        let _ = delete_tree(new_dest);
+        clear_journal(store)?;
+        bail!("Could not update the link: {e}");
+    }
+    if let Err(e) = junction::create(new_dest, source) {
+        if let Err(e2) = junction::create(dest, source) {
+            bail!("Could not create the new link ({e}) or restore the old one ({e2}). Your files are safe at {} and {}. Restart Charon to repair.", dest.display(), new_dest.display());
+        }
+        let _ = delete_tree(new_dest);
+        clear_journal(store)?;
+        bail!("Could not create the new link: {e}");
+    }
+
+    let mut moved = record.clone();
+    moved.dest = new_dest.to_path_buf();
+    store.update(|s| {
+        s.in_progress = None;
+        s.moves.retain(|r| norm(&r.source) != norm(source));
+        s.moves.push(moved.clone());
+    })?;
+    progress(Phase::Cleaning);
+    let warning = delete_tree(dest).err().map(|e| format!("Moved, but the old copy at {} could not be deleted ({e:#}). You can delete it by hand.", dest.display()));
+    remove_empty_parents(dest);
+    Ok(Outcome { record: moved, warning })
 }
 
 /// Deletes now-empty folders above `dest` up to and including `X:\Charon`.
@@ -316,6 +392,49 @@ pub fn recover(store: &Store) -> Result<Option<String>> {
                 format!("Finished moving {} back.", r.name)
             } else {
                 bail!("Cannot repair the move back of {} automatically. Check {} and {}.", r.name, source.display(), dest.display());
+            }
+        }
+        OpKind::Relocate => {
+            let new_dest = op.new_dest.clone().ok_or_else(|| anyhow!("Damaged journal: relocate without a target"))?;
+            drop_partial(&with_suffix(&new_dest, PARTIAL));
+            let finish = |store: &Store| -> Result<()> {
+                let mut moved = r.clone();
+                moved.dest = new_dest.clone();
+                store.update(|s| {
+                    s.moves.retain(|m| norm(&m.source) != norm(source));
+                    s.moves.push(moved);
+                })?;
+                if is_real_dir(dest) {
+                    delete_tree(dest)?;
+                }
+                remove_empty_parents(dest);
+                Ok(())
+            };
+            if is_link_to(source, &new_dest) {
+                finish(store)?;
+                format!("Finished moving {} to {}.", r.name, new_dest.display())
+            } else if is_link_to(source, dest) {
+                // Not switched yet: anything at new_dest is our copy.
+                if is_real_dir(&new_dest) {
+                    delete_tree(&new_dest)?;
+                }
+                format!("Cancelled the interrupted move of {}. It is still at {}.", r.name, dest.display())
+            } else if !exists(source) {
+                if is_real_dir(&new_dest) && is_real_dir(dest) && verify_copy(dest, &new_dest).is_ok() {
+                    junction::create(&new_dest, source)?;
+                    finish(store)?;
+                    format!("Finished moving {} to {}.", r.name, new_dest.display())
+                } else if is_real_dir(dest) {
+                    junction::create(dest, source)?;
+                    if is_real_dir(&new_dest) {
+                        delete_tree(&new_dest)?;
+                    }
+                    format!("Cancelled the interrupted move of {}. It is still at {}.", r.name, dest.display())
+                } else {
+                    bail!("Cannot repair the move of {} automatically. Check {} and {}.", r.name, dest.display(), new_dest.display());
+                }
+            } else {
+                bail!("Cannot repair the move of {} automatically. Check {}.", r.name, source.display());
             }
         }
     };
@@ -458,7 +577,7 @@ mod tests {
             bytes: 500_005,
             moved_at: 0,
         };
-        e.store.update(|s| s.in_progress = Some(Op { kind, record: record.clone() })).unwrap();
+        e.store.update(|s| s.in_progress = Some(Op { kind, record: record.clone(), new_dest: None })).unwrap();
         record
     }
 
@@ -478,6 +597,85 @@ mod tests {
         assert!(is_real_dir(&e.source) && !exists(&e.dest));
         assert_eq!(fs::read(e.source.join("data/a.txt")).unwrap(), b"hello");
         assert!(e.store.load().unwrap().in_progress.is_none());
+    }
+
+    fn other_dest(e: &Env) -> PathBuf {
+        e.dest.parent().unwrap().parent().unwrap().parent().unwrap().join("Target2").join("Dummy App")
+    }
+
+    #[test]
+    fn relocate_repoints_the_same_link_then_back_works() {
+        let e = env();
+        out(&e).unwrap();
+        let rec = e.store.load().unwrap().moves[0].clone();
+        let d2 = other_dest(&e);
+        let o = relocate(&e.store, &rec, &d2, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+        assert!(o.warning.is_none());
+        assert!(is_link_to(&e.source, &d2), "the one link now points at the new place");
+        assert!(!exists(&e.dest), "old copy deleted");
+        assert_eq!(fs::read(e.source.join("data/a.txt")).unwrap(), b"hello");
+        let st = e.store.load().unwrap();
+        assert_eq!(st.moves.len(), 1);
+        assert_eq!(st.moves[0].dest, d2);
+        // and back home from the new place
+        move_back(&e.store, &st.moves[0], &mut |_| {}, &AtomicBool::new(false)).unwrap();
+        assert!(is_real_dir(&e.source) && !exists(&d2));
+    }
+
+    #[test]
+    fn relocate_cancel_keeps_old_place() {
+        let e = env();
+        out(&e).unwrap();
+        let rec = e.store.load().unwrap().moves[0].clone();
+        let d2 = other_dest(&e);
+        assert!(relocate(&e.store, &rec, &d2, &mut |_| {}, &AtomicBool::new(true)).is_err());
+        assert!(is_link_to(&e.source, &e.dest));
+        assert!(!exists(&d2) && !exists(&with_suffix(&d2, PARTIAL)));
+        assert!(e.store.load().unwrap().in_progress.is_none());
+    }
+
+    fn relocate_journal(e: &Env, d2: &Path) {
+        let record = e.store.load().unwrap().moves[0].clone();
+        e.store.update(|s| s.in_progress = Some(Op { kind: OpKind::Relocate, record, new_dest: Some(d2.to_path_buf()) })).unwrap();
+    }
+
+    #[test]
+    fn recover_relocate_before_switch() {
+        let e = env();
+        out(&e).unwrap();
+        let d2 = other_dest(&e);
+        copy_to(&e.dest, &d2);
+        relocate_journal(&e, &d2);
+        recover(&e.store).unwrap().unwrap();
+        assert!(is_link_to(&e.source, &e.dest) && !exists(&d2));
+    }
+
+    #[test]
+    fn recover_relocate_link_removed_copy_complete() {
+        let e = env();
+        out(&e).unwrap();
+        let d2 = other_dest(&e);
+        copy_to(&e.dest, &d2);
+        relocate_journal(&e, &d2);
+        fs::remove_dir(&e.source).unwrap();
+        let msg = recover(&e.store).unwrap().unwrap();
+        assert!(msg.contains("Finished"), "{msg}");
+        assert!(is_link_to(&e.source, &d2) && !exists(&e.dest));
+        assert_eq!(e.store.load().unwrap().moves[0].dest, d2);
+    }
+
+    #[test]
+    fn recover_relocate_after_switch() {
+        let e = env();
+        out(&e).unwrap();
+        let d2 = other_dest(&e);
+        copy_to(&e.dest, &d2);
+        relocate_journal(&e, &d2);
+        fs::remove_dir(&e.source).unwrap();
+        junction::create(&d2, &e.source).unwrap();
+        recover(&e.store).unwrap().unwrap();
+        assert!(is_link_to(&e.source, &d2) && !exists(&e.dest));
+        assert_eq!(e.store.load().unwrap().moves.len(), 1);
     }
 
     #[test]

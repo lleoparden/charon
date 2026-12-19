@@ -35,12 +35,45 @@ struct Item {
     pending_update: bool,
 }
 
+/// What a finished job shows the user.
+pub(crate) struct Done {
+    pub title: String,
+    pub body: String,
+}
+
+/// Progress callback for jobs: percent (0-100), status text, whether Cancel still works.
+pub(crate) type Report<'a> = &'a mut dyn FnMut(f32, String, bool);
+
 struct Job {
     title: String,
-    phase: Phase,
+    fail_title: String,
+    pct: f32,
+    text: String,
+    can_cancel: bool,
     cancel: Arc<AtomicBool>,
-    result: Option<Result<Outcome, String>>,
-    back: bool,
+    result: Option<Result<Done, String>>,
+}
+
+fn phase_report(p: Phase) -> (f32, String, bool) {
+    match p {
+        Phase::Checking => (0., "Checking…".into(), true),
+        Phase::Copying { done, total } => (
+            if total == 0 { 100. } else { (done.min(total) as f64 * 100. / total as f64) as f32 },
+            format!("Copying {} of {}", fmt_size(done.min(total)), fmt_size(total)),
+            true,
+        ),
+        Phase::Verifying => (100., "Checking the copy…".into(), false),
+        Phase::Switching => (100., "Switching to the new place…".into(), false),
+        Phase::Cleaning => (100., "Deleting the old copy…".into(), false),
+    }
+}
+
+fn with_warning(mut body: String, o: &Outcome) -> String {
+    if let Some(w) = &o.warning {
+        body.push_str("\n\n");
+        body.push_str(w);
+    }
+    body
 }
 
 #[derive(Default)]
@@ -275,21 +308,36 @@ impl CharonApp {
         });
     }
 
-    fn start_job(&mut self, title: String, back: bool, cx: &mut Context<Self>, work: impl FnOnce(&mut dyn FnMut(Phase), &AtomicBool) -> anyhow::Result<Outcome> + Send + 'static) {
+    /// Runs `work` on a worker thread with a progress card; shows its result in a dialog.
+    pub(crate) fn start_job(
+        &mut self,
+        title: String,
+        fail_title: &str,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(Report, &AtomicBool) -> anyhow::Result<Done> + Send + 'static,
+    ) {
         if self.busy() {
             return;
         }
         let cancel = Arc::new(AtomicBool::new(false));
-        self.shared.lock().unwrap().job = Some(Job { title, phase: Phase::Checking, cancel: cancel.clone(), result: None, back });
+        self.shared.lock().unwrap().job = Some(Job {
+            title,
+            fail_title: fail_title.to_string(),
+            pct: 0.,
+            text: "Starting…".into(),
+            can_cancel: true,
+            cancel: cancel.clone(),
+            result: None,
+        });
         let shared = self.shared.clone();
         std::thread::spawn(move || {
             let progress_shared = shared.clone();
             let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 work(
-                    &mut |p| {
+                    &mut |pct, text, can_cancel| {
                         let mut s = progress_shared.lock().unwrap();
                         if let Some(j) = s.job.as_mut() {
-                            j.phase = p;
+                            (j.pct, j.text, j.can_cancel) = (pct, text, can_cancel);
                         }
                         s.dirty = true;
                     },
@@ -312,39 +360,76 @@ impl CharonApp {
     fn start_move(&mut self, item: Item, dest: PathBuf, cx: &mut Context<Self>) {
         let store = self.store.clone();
         let title = format!("Moving {} to {}", item.name, dest.display());
-        self.start_job(title, false, cx, move |progress, cancel| {
-            mover::move_out(&store, &item.name, item.kind, &item.path, &dest, progress, cancel)
+        self.start_job(title, "Couldn't move it", cx, move |report, cancel| {
+            let o = mover::move_out(&store, &item.name, item.kind, &item.path, &dest, &mut |p| {
+                let (a, b, c) = phase_report(p);
+                report(a, b, c)
+            }, cancel)?;
+            let r = &o.record;
+            let body = format!(
+                "{} now lives in {} and still opens from its old place. Freed {} on {}:.",
+                r.name,
+                r.dest.display(),
+                fmt_size(r.bytes),
+                drives::letter_of(&r.source).unwrap_or('C')
+            );
+            Ok(Done { title: "Moved".into(), body: with_warning(body, &o) })
         });
     }
 
     fn start_back(&mut self, record: MoveRecord, cx: &mut Context<Self>) {
         let store = self.store.clone();
         let title = format!("Moving {} back to {}", record.name, record.source.display());
-        self.start_job(title, true, cx, move |progress, cancel| mover::move_back(&store, &record, progress, cancel));
+        self.start_job(title, "Couldn't move it back", cx, move |report, cancel| {
+            let o = mover::move_back(&store, &record, &mut |p| {
+                let (a, b, c) = phase_report(p);
+                report(a, b, c)
+            }, cancel)?;
+            let body = format!("{} is back in {}.", o.record.name, o.record.source.display());
+            Ok(Done { title: "Moved back".into(), body: with_warning(body, &o) })
+        });
+    }
+
+    fn start_relocate(&mut self, record: MoveRecord, new_dest: PathBuf, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        let title = format!("Moving {} to {}", record.name, new_dest.display());
+        self.start_job(title, "Couldn't move it", cx, move |report, cancel| {
+            let o = mover::relocate(&store, &record, &new_dest, &mut |p| {
+                let (a, b, c) = phase_report(p);
+                report(a, b, c)
+            }, cancel)?;
+            let body = format!("{} now lives in {}. Its link was updated, so it still opens from {}.", o.record.name, o.record.dest.display(), o.record.source.display());
+            Ok(Done { title: "Moved".into(), body: with_warning(body, &o) })
+        });
+    }
+
+    fn confirm_relocate(&mut self, record: MoveRecord, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.target else { return };
+        let Some(new_dest) = scan::dest_for(&record.source, target) else { return };
+        let desc: SharedString = format!(
+            "Charon will copy {} from {} to {}, check every file, point the link at the new place, then delete the old copy.\n\nClose {} before you continue.",
+            fmt_size(record.bytes),
+            record.dest.display(),
+            new_dest.display(),
+            record.name
+        )
+        .into();
+        let title: SharedString = format!("Move {} to {target}:?", record.name).into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, record, new_dest) = (entity.clone(), record.clone(), new_dest.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("Move").show_cancel(true).on_ok(move |_, _, cx| {
+                let (record, new_dest) = (record.clone(), new_dest.clone());
+                let _ = entity.update(cx, |app, cx| app.start_relocate(record, new_dest, cx));
+                true
+            })
+        });
     }
 
     fn show_result(&mut self, job: Job, window: &mut Window, cx: &mut Context<Self>) {
         match job.result {
-            Some(Ok(o)) => {
-                let r = &o.record;
-                let mut desc = if job.back {
-                    format!("{} is back in {}.", r.name, r.source.display())
-                } else {
-                    format!(
-                        "{} now lives in {} and still opens from its old place. Freed {} on {}:.",
-                        r.name,
-                        r.dest.display(),
-                        fmt_size(r.bytes),
-                        drives::letter_of(&r.source).unwrap_or('C')
-                    )
-                };
-                if let Some(w) = o.warning {
-                    desc.push_str("\n\n");
-                    desc.push_str(&w);
-                }
-                alert(window, cx, if job.back { "Moved back" } else { "Moved" }, desc);
-            }
-            Some(Err(e)) => alert(window, cx, if job.back { "Couldn't move it back" } else { "Couldn't move it" }, e),
+            Some(Ok(done)) => alert(window, cx, done.title, done.body),
+            Some(Err(e)) => alert(window, cx, job.fail_title, e),
             None => {}
         }
     }
@@ -537,15 +622,29 @@ impl CharonApp {
                     Health::Broken => "Link or files missing".into(),
                 };
                 let rec = r.clone();
-                let button = Button::new(SharedString::from(format!("back-{}", r.source.display())))
+                let back = Button::new(SharedString::from(format!("back-{}", r.source.display())))
                     .small()
                     .outline()
                     .label("Move back")
                     .icon(Icon::new(IconName::Undo2))
                     .disabled(busy || health != Health::Ok || needs_admin)
                     .on_click(cx.listener(move |this, _, window, cx| this.confirm_back(rec.clone(), window, cx)));
+                // "Move to X:" re-points the same link; hidden when X is where it is now or where it came from.
+                let here = drives::letter_of(&r.dest);
+                let home = drives::letter_of(&r.source);
+                let relocate = self.target.filter(|t| Some(*t) != here && Some(*t) != home).map(|t| {
+                    let rec = r.clone();
+                    Button::new(SharedString::from(format!("reloc-{}", r.source.display())))
+                        .small()
+                        .outline()
+                        .label(format!("Move to {t}:"))
+                        .icon(Icon::new(IconName::ArrowLeftRight))
+                        .disabled(busy || health != Health::Ok || needs_admin)
+                        .on_click(cx.listener(move |this, _, window, cx| this.confirm_relocate(rec.clone(), window, cx)))
+                });
                 let icon = if r.kind == ItemKind::EpicGame { IconName::Gamepad2 } else { IconName::Package };
-                self.row(icon, r.name.clone(), format!("{}  →  {}", r.source.display(), r.dest.display()), status, button, cx)
+                let actions = h_flex().gap_2().children(relocate).child(back);
+                self.row(icon, r.name.clone(), format!("{}  →  {}", r.source.display(), r.dest.display()), status, actions, cx)
             })
             .collect();
         div().id("moved-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)).into_any_element()
@@ -554,17 +653,7 @@ impl CharonApp {
     fn job_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let s = self.shared.lock().unwrap();
         let job = s.job.as_ref()?;
-        let (pct, text, can_cancel) = match job.phase {
-            Phase::Checking => (0., "Checking…".to_string(), true),
-            Phase::Copying { done, total } => (
-                if total == 0 { 100. } else { (done.min(total) as f64 * 100. / total as f64) as f32 },
-                format!("Copying {} of {}", fmt_size(done.min(total)), fmt_size(total)),
-                true,
-            ),
-            Phase::Verifying => (100., "Checking the copy…".into(), false),
-            Phase::Switching => (100., "Switching to the new place…".into(), false),
-            Phase::Cleaning => (100., "Deleting the old copy…".into(), false),
-        };
+        let (pct, text, can_cancel) = (job.pct, job.text.clone(), job.can_cancel);
         let cancel = job.cancel.clone();
         let title = job.title.clone();
         drop(s);
@@ -617,7 +706,7 @@ impl Render for CharonApp {
             Page::Moved => self.moved_list(cx),
             Page::About => self.about(cx).into_any_element(),
         };
-        let show_picker = matches!(self.page, Page::Programs | Page::Games);
+        let show_picker = matches!(self.page, Page::Programs | Page::Games) || (self.page == Page::Moved && !self.moves.is_empty());
         let job = self.job_card(cx);
         h_flex()
             .size_full()
