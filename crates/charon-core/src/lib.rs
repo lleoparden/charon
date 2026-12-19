@@ -12,6 +12,7 @@ pub mod mover;
 pub mod scan;
 pub mod startup;
 pub mod store;
+pub mod tweaks;
 pub mod uninstall;
 pub mod updates;
 

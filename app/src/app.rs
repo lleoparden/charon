@@ -25,6 +25,7 @@ mod cleanup_page;
 mod health_page;
 mod startup_page;
 mod updates_page;
+mod tweaks_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -37,6 +38,7 @@ enum Page {
     Health,
     Startup,
     Updates,
+    Tweaks,
     About,
 }
 
@@ -115,6 +117,7 @@ pub struct CharonApp {
     health: health_page::Health,
     startup: startup_page::Startup,
     updates: updates_page::Updates,
+    tweaks: tweaks_page::Tweaks,
     _ticker: Task<()>,
 }
 
@@ -193,6 +196,7 @@ impl CharonApp {
             health: Default::default(),
             startup: Default::default(),
             updates: Default::default(),
+            tweaks: Default::default(),
             _ticker: ticker,
         };
         app.refresh();
@@ -512,7 +516,10 @@ impl CharonApp {
                 self.nav_item("Startup", IconName::Rocket, Page::Startup, cx),
                 self.nav_item("Updates", IconName::CircleArrowUp, Page::Updates, cx),
             ])))
-            .child(SidebarGroup::new("System").child(SidebarMenu::new().child(self.nav_item("PC Health", IconName::Activity, Page::Health, cx))))
+            .child(SidebarGroup::new("System").child(SidebarMenu::new().children([
+                self.nav_item("PC Health", IconName::Activity, Page::Health, cx),
+                self.nav_item("Tweaks", IconName::SlidersHorizontal, Page::Tweaks, cx),
+            ])))
             .child(SidebarGroup::new("Charon").child(SidebarMenu::new().child(self.nav_item("About", IconName::Info, Page::About, cx))))
             .footer(SidebarFooter::new().when_some(system, |this, c| {
                 let used = c.total.saturating_sub(c.free);
@@ -742,6 +749,7 @@ impl Render for CharonApp {
             Page::Health => ("PC Health", "How your PC is doing: processor, memory, disks, graphics and battery, with tips."),
             Page::Startup => ("Startup", "Programs that start with Windows. Fewer of them means a faster start and more free memory."),
             Page::Updates => ("Updates", "Apps with newer versions, found by winget. Update one, or all at once."),
+            Page::Tweaks => ("Tweaks", "Small Windows settings that make it calmer and quicker. Each one can be switched back."),
             Page::About => ("About Charon", "How moving works, and what Charon won't touch."),
         };
         let content: AnyElement = match self.page {
@@ -754,6 +762,7 @@ impl Render for CharonApp {
             Page::Health => self.health_page(cx),
             Page::Startup => self.startup_page(cx),
             Page::Updates => self.updates_page(cx),
+            Page::Tweaks => self.tweaks_page(cx),
             Page::About => self.about(cx).into_any_element(),
         };
         let show_picker = matches!(self.page, Page::Programs | Page::Games) || (self.page == Page::Moved && !self.moves.is_empty());
