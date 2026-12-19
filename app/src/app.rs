@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod analyzer_page;
+mod uninstall_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -27,6 +28,7 @@ enum Page {
     Games,
     Moved,
     Analyzer,
+    Uninstaller,
     About,
 }
 
@@ -100,6 +102,7 @@ pub struct CharonApp {
     shared: Arc<Mutex<Shared>>,
     store: Arc<Store>,
     analyzer: analyzer_page::Analyzer,
+    uninstaller: uninstall_page::Uninstaller,
     _ticker: Task<()>,
 }
 
@@ -173,6 +176,7 @@ impl CharonApp {
             shared,
             store,
             analyzer: Default::default(),
+            uninstaller: uninstall_page::Uninstaller::new(window, cx),
             _ticker: ticker,
         };
         app.refresh();
@@ -194,7 +198,7 @@ impl CharonApp {
             self.refresh();
             alert(window, cx, "Charon fixed an unfinished move", notes.join("\n"));
         }
-        let scanning = self.poll_scan();
+        let scanning = self.poll_scan() | self.poll_review();
         if dirty || finished || scanning || !notes.is_empty() {
             cx.notify();
         }
@@ -482,6 +486,7 @@ impl CharonApp {
                     self.nav_item("Disk Analyzer", IconName::ChartPie, Page::Analyzer, cx),
                 ])),
             )
+            .child(SidebarGroup::new("Apps").child(SidebarMenu::new().child(self.nav_item("Uninstaller", IconName::PackageX, Page::Uninstaller, cx))))
             .child(SidebarGroup::new("Charon").child(SidebarMenu::new().child(self.nav_item("About", IconName::Info, Page::About, cx))))
             .footer(SidebarFooter::new().when_some(system, |this, c| {
                 let used = c.total.saturating_sub(c.free);
@@ -706,6 +711,7 @@ impl Render for CharonApp {
             Page::Games => ("Epic Games", "Games installed with the Epic Games Launcher, which has no move option of its own."),
             Page::Moved => ("Moved", "Everything Charon has moved. Move something back any time."),
             Page::Analyzer => ("Disk Analyzer", "See what fills your drives: folders by size, a map of the space, the biggest files and file types."),
+            Page::Uninstaller => ("Uninstaller", "Remove programs completely: their own uninstaller first, then the files and registry entries they leave behind."),
             Page::About => ("About Charon", "How moving works, and what Charon won't touch."),
         };
         let content: AnyElement = match self.page {
@@ -713,6 +719,7 @@ impl Render for CharonApp {
             Page::Games => self.item_list(&self.games, IconName::Gamepad2, "No Epic Games games found.", cx),
             Page::Moved => self.moved_list(cx),
             Page::Analyzer => self.analyzer_page(cx),
+            Page::Uninstaller => self.uninstall_page(cx),
             Page::About => self.about(cx).into_any_element(),
         };
         let show_picker = matches!(self.page, Page::Programs | Page::Games) || (self.page == Page::Moved && !self.moves.is_empty());

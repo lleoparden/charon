@@ -450,6 +450,12 @@ pub fn remove_leftovers(items: &[Leftover], backup_dir: &Path) -> RemoveReport {
         Ok(()) => {
             rep.removed += files.len();
             rep.freed += files.iter().map(|f| f.1).sum::<u64>();
+            // A publisher folder left empty goes too (remove_dir only removes empty folders).
+            for p in &paths {
+                if let Some(parent) = p.parent().filter(|pp| is_safe_path(pp)) {
+                    let _ = fs::remove_dir(parent);
+                }
+            }
         }
         Err(e) => rep.errors.push(format!("{e:#}")),
     }
@@ -553,7 +559,8 @@ mod tests {
         assert_eq!(rep.backups.len(), 2);
         assert!(rep.backups.iter().all(|b| fs::read(b).unwrap().len() > 10));
         assert!(!roaming.join("Charon Dummy App").exists());
-        assert!(local.join("CharonTestCo/Other Product").exists());
+        assert!(local.join("CharonTestCo/Other Product").exists(), "publisher folder with other content stays");
+        assert!(!local.join("Temp").read_dir().unwrap().next().is_some() && local.join("Temp").exists(), "unrelated empty folders are untouched");
         assert!(local.join("Unrelated").exists());
         assert!(hkcu.open_subkey(format!(r"{base}\Unrelated")).is_ok());
         assert!(hkcu.open_subkey(format!(r"{base}\Charon Dummy App")).is_err());
