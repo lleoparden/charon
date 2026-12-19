@@ -13,6 +13,7 @@ pub mod scan;
 pub mod startup;
 pub mod store;
 pub mod uninstall;
+pub mod updates;
 
 /// Whether this process runs as administrator (needed to change Program Files).
 pub fn is_admin() -> bool {

@@ -24,6 +24,7 @@ mod uninstall_page;
 mod cleanup_page;
 mod health_page;
 mod startup_page;
+mod updates_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -35,6 +36,7 @@ enum Page {
     Cleanup,
     Health,
     Startup,
+    Updates,
     About,
 }
 
@@ -112,6 +114,7 @@ pub struct CharonApp {
     cleanup: cleanup_page::Cleanup,
     health: health_page::Health,
     startup: startup_page::Startup,
+    updates: updates_page::Updates,
     _ticker: Task<()>,
 }
 
@@ -189,6 +192,7 @@ impl CharonApp {
             cleanup: Default::default(),
             health: Default::default(),
             startup: Default::default(),
+            updates: Default::default(),
             _ticker: ticker,
         };
         app.refresh();
@@ -506,6 +510,7 @@ impl CharonApp {
             .child(SidebarGroup::new("Apps").child(SidebarMenu::new().children([
                 self.nav_item("Uninstaller", IconName::PackageX, Page::Uninstaller, cx),
                 self.nav_item("Startup", IconName::Rocket, Page::Startup, cx),
+                self.nav_item("Updates", IconName::CircleArrowUp, Page::Updates, cx),
             ])))
             .child(SidebarGroup::new("System").child(SidebarMenu::new().child(self.nav_item("PC Health", IconName::Activity, Page::Health, cx))))
             .child(SidebarGroup::new("Charon").child(SidebarMenu::new().child(self.nav_item("About", IconName::Info, Page::About, cx))))
@@ -736,6 +741,7 @@ impl Render for CharonApp {
             Page::Cleanup => ("Cleanup", "Free space taken by temp files, caches, crash dumps and old update files."),
             Page::Health => ("PC Health", "How your PC is doing: processor, memory, disks, graphics and battery, with tips."),
             Page::Startup => ("Startup", "Programs that start with Windows. Fewer of them means a faster start and more free memory."),
+            Page::Updates => ("Updates", "Apps with newer versions, found by winget. Update one, or all at once."),
             Page::About => ("About Charon", "How moving works, and what Charon won't touch."),
         };
         let content: AnyElement = match self.page {
@@ -747,6 +753,7 @@ impl Render for CharonApp {
             Page::Cleanup => self.cleanup_page(cx),
             Page::Health => self.health_page(cx),
             Page::Startup => self.startup_page(cx),
+            Page::Updates => self.updates_page(cx),
             Page::About => self.about(cx).into_any_element(),
         };
         let show_picker = matches!(self.page, Page::Programs | Page::Games) || (self.page == Page::Moved && !self.moves.is_empty());
