@@ -149,8 +149,8 @@ pub fn move_out(
         fs::rename(&partial, dest).with_context(|| format!("Cannot rename copy to {}", dest.display()))
     })();
     if let Err(e) = copied {
+        // Only our own half-copy is removed; `dest` cannot exist yet (rename is the last step).
         drop_partial(&partial);
-        drop_partial(dest);
         clear_journal(store)?;
         return Err(e);
     }
