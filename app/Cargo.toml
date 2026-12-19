@@ -1,0 +1,9 @@
+﻿[package]
+name = "charon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+charon-core = { path = "../crates/charon-core" }
+gpui-kit = "1"

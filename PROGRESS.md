@@ -1,0 +1,27 @@
+﻿# Charon overnight build â€” progress
+
+Read this first after any break. Design: docs/superpowers/specs/2026-12-20-charon-design.md
+
+## Hard safety rules (re-read every time)
+- NEVER write/delete under `C:\Program Files*` or `D:\EPIC GAMES` (Fortnite, 60 GB). Read-only is fine.
+- Test folders: `C:\CharonTest\` (source side) and `E:\CharonTest\` (dest side). Each test root has a
+  `CHARON_TEST_MARKER` file; test cleanup refuses to delete a root without it.
+- Engine deletes never follow junctions/symlinks.
+- Repo: private GitHub `lleoparden/charon`. No attribution lines in commits.
+
+## Steps
+- [x] 1. Design doc, git init
+- [ ] 2. Workspace: `crates/charon-core` (engine, no UI) + `app` (GPUI). Spike GPUI build compiles & opens a Mica window.
+- [x] 3. Core: scan Program Files (sizes), system-folder blocklist, drives + free space
+- [x] 4. Core: move engine (copy, verify, rename, junction, delete-without-follow, rollback) + tests on temp dirs
+- [x] 5. Core: move back, moves.json record, startup recovery + tests
+- [x] 6. Core: busy-process check, Epic manifests (Manifests + Pending) + tests with fake manifests
+- [ ] 7. App: sidebar (Programs / Epic Games / Moved / About), lists, drive picker, progress, confirm dialogs
+- [ ] 8. Admin manifest, icon, release build
+- [ ] 9. End-to-end test with dummy apps C:\CharonTest -> E:\CharonTest and back (CLI test harness)
+- [ ] 10. README, push private repo, GitHub release with exe
+- [ ] 11. Final report to user (SendUserFile), delete cron job
+
+## Notes / log
+- Rust updated 1.99 -> 1.100.1 (gpui-macros needs it).
+- Core: 23 tests pass (cargo test -p charon-core --target-dir target\core).
