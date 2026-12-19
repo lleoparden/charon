@@ -103,6 +103,7 @@ impl CharonApp {
                 let on = self.cleanup.chosen.get(i).copied().unwrap_or(false);
                 let size = match sizes.get(i).copied().flatten() {
                     _ if locked => "needs admin".to_string(),
+                    _ if t.kind == cleanup::Kind::ComponentStore => "size varies".to_string(),
                     Some(b) => fmt_size(b),
                     None => "measuring…".into(),
                 };

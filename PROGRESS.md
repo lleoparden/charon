@@ -33,10 +33,14 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P2. Sidebar sections (Storage / Apps / Charon); new pages live in app/src/app/<page>.rs as `impl CharonApp` blocks
 - [x] P3. Disk analyzer: C: 1.2M files in ~5 s (non-admin). GUI tested (tree, treemap drill-down, largest files, types)
 - [x] P4. Uninstaller: GUI-tested on "Charon Dummy App" (scratchpad\make-dummy-install.ps1). Test mode lists only "Charon Dummy*" apps.
-- [ ] P5. Cleanup: temp, Windows Update cache, browser caches, thumbnails, crash dumps, Recycle Bin
-- [ ] P6. Health: CPU/RAM/disks/SMART/battery/uptime/OS
-- [ ] P7. Startup manager: Run keys + Startup folders, enable/disable via StartupApproved
-- [ ] P8+. Research similar tools, add next
+- [x] P5. Cleanup: GUI-tested on C:\CharonTest\Caches (test mode uses cleanup::test_targets). Real PC: ~32 GB (shaders 21.8 GB)
+- [x] P6. Health: GUI-checked. WMI temps/wear need admin.
+- [x] P7. Startup manager: GUI-tested toggle on HKCU "Charon Dummy Startup" (removed after). Test mode lists only "Charon Dummy*".
+- [ ] P8. Cleanup extras: hibernation file (powercfg /h off), component store (DISM StartComponentCleanup), Windows.old
+- [ ] P9. Updates page: `winget upgrade` list + update selected/all
+- [ ] P10. Tweaks page: safe reversible HKCU toggles (Start ads, Bing search, file extensions, ...) + power plan
+- [ ] P11. Analyzer: Recycle from analyzer; duplicate file finder
+- [ ] P12+. Keep researching (settings/theme, scheduled cleanup, export report...)
 
 ## Notes / log
 - Rust updated 1.99 -> 1.100.1 (gpui-macros needs it).

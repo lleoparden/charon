@@ -17,6 +17,10 @@ pub enum Kind {
     Folders(Vec<PathBuf>),
     /// Empty the Recycle Bin on every drive.
     RecycleBin,
+    /// Turn off hibernation, which deletes hiberfil.sys (also turns off Fast Startup).
+    Hibernation,
+    /// Windows' own cleanup of superseded update files (DISM).
+    ComponentStore,
 }
 
 #[derive(Clone, Debug)]
@@ -117,7 +121,51 @@ pub fn targets() -> Vec<Target> {
             false,
         ),
         Target { id: "recycle", name: "Recycle Bin", about: "Files you deleted. Emptying it removes them for good.", kind: Kind::RecycleBin, keep_newer_than: Duration::ZERO, admin: false, default_on: false },
+        Target {
+            id: "hibernation",
+            name: "Hibernation file",
+            about: "Turns off hibernation, which removes hiberfil.sys. Also turns off Fast Startup. To undo, run: powercfg /hibernate on",
+            kind: Kind::Hibernation,
+            keep_newer_than: Duration::ZERO,
+            admin: true,
+            default_on: false,
+        },
+        Target {
+            id: "components",
+            name: "Old Windows update files",
+            about: "Windows' own cleanup (DISM) of update files that newer updates replaced. Can take several minutes.",
+            kind: Kind::ComponentStore,
+            keep_newer_than: Duration::ZERO,
+            admin: true,
+            default_on: false,
+        },
     ]
+}
+
+fn system_drive() -> PathBuf {
+    PathBuf::from(format!("{}\\", std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())))
+}
+
+/// hiberfil.sys size, read from the drive's folder listing (the file itself is locked).
+fn hiberfil_size() -> u64 {
+    fs::read_dir(system_drive())
+        .map(|rd| rd.flatten().filter(|e| e.file_name().eq_ignore_ascii_case("hiberfil.sys")).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum())
+        .unwrap_or(0)
+}
+
+/// Runs a Windows tool without a console window; returns whether it succeeded.
+fn run_quiet(exe: &str, args: &[&str]) -> bool {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new(exe).args(args).creation_flags(0x0800_0000).status().is_ok_and(|s| s.success())
+}
+
+/// Frees space by running `f`, measured as the system drive's free space before and after.
+fn freed_by(f: impl FnOnce() -> bool) -> u64 {
+    let before = crate::drives::free_bytes(&system_drive()).unwrap_or(0);
+    if !f() {
+        return 0;
+    }
+    crate::drives::free_bytes(&system_drive()).unwrap_or(0).saturating_sub(before)
 }
 
 /// Which thumbnail files the Explorer folder target may delete (it also holds other data).
@@ -157,6 +205,9 @@ fn empty_recycle_bin() -> bool {
 pub fn measure(t: &Target) -> u64 {
     match &t.kind {
         Kind::RecycleBin => recycle_bin_size(),
+        Kind::Hibernation => hiberfil_size(),
+        // Measuring takes DISM a minute; the real number comes from cleaning.
+        Kind::ComponentStore => 0,
         Kind::Folders(dirs) => dirs
             .iter()
             .filter(|d| safe_root(d))
@@ -229,6 +280,8 @@ pub fn clean(t: &Target, cancel: &AtomicBool) -> CleanResult {
                 res.freed = size;
             }
         }
+        Kind::Hibernation => res.freed = freed_by(|| run_quiet("powercfg.exe", &["/hibernate", "off"])),
+        Kind::ComponentStore => res.freed = freed_by(|| run_quiet("Dism.exe", &["/Online", "/Cleanup-Image", "/StartComponentCleanup", "/Quiet"])),
         Kind::Folders(dirs) => {
             let cutoff = SystemTime::now() - t.keep_newer_than;
             for d in dirs.iter().filter(|d| safe_root(d)) {
@@ -313,5 +366,8 @@ mod tests {
             }
         }
         let _ = measure(&targets()[0]); // read-only, must not panic
+        let hib = targets().into_iter().find(|t| t.kind == Kind::Hibernation).unwrap();
+        assert!(hib.admin && !hib.default_on, "system changes are never ticked by default");
+        let _ = measure(&hib);
     }
 }
