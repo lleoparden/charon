@@ -17,10 +17,12 @@ Read this first after any break. Design: docs/superpowers/specs/2026-12-20-charo
 - [x] 5. Core: move back, moves.json record, startup recovery + tests
 - [x] 6. Core: busy-process check, Epic manifests (Manifests + Pending) + tests with fake manifests
 - [x] 7. App: sidebar (Programs / Epic Games / Moved / About), lists, drive picker, progress, confirm dialogs
-- [ ] 8. Admin manifest, icon, release build
-- [ ] 9. End-to-end test with dummy apps C:\CharonTest -> E:\CharonTest and back (CLI test harness)
-- [ ] 10. README, push private repo, GitHub release with exe
-- [ ] 11. Final report to user (SendUserFile), delete cron job
+- [x] 8. Admin (UAC relaunch, since GPUI embeds its own manifest), icon, release build
+- [x] 9. End-to-end test with dummy apps C:\CharonTest -> E:\Charon\... and back (real GUI clicks, release build too, locked-file rollback)
+- [x] 10. README, push private repo, GitHub release with exe (https://github.com/lleoparden/charon/releases/tag/v0.1.0)
+- [x] 11. Final report to user, delete cron job
+
+## STATUS: DONE (2026-12-20)
 
 ## Notes / log
 - Rust updated 1.99 -> 1.100.1 (gpui-macros needs it).
