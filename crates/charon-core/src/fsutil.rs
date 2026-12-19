@@ -218,8 +218,8 @@ pub fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
 
 /// Case-insensitive "is `inner` inside (or equal to) `outer`".
 pub fn is_within(inner: &Path, outer: &Path) -> bool {
-    let i = inner.to_string_lossy().to_lowercase();
-    let o = outer.to_string_lossy().trim_end_matches('\\').to_lowercase();
+    let i = inner.to_string_lossy().replace('/', "\\").to_lowercase();
+    let o = outer.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
     i == o || i.starts_with(&format!("{o}\\"))
 }
 
