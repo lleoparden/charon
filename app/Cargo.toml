@@ -7,3 +7,4 @@ license.workspace = true
 [dependencies]
 charon-core = { path = "../crates/charon-core" }
 gpui-kit = "1"
+anyhow = "1"

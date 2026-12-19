@@ -1,4 +1,4 @@
-﻿# Charon overnight build â€” progress
+﻿# Charon overnight build - progress
 
 Read this first after any break. Design: docs/superpowers/specs/2026-12-20-charon-design.md
 

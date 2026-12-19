@@ -8,3 +8,9 @@ pub mod fsutil;
 pub mod mover;
 pub mod scan;
 pub mod store;
+
+/// Whether this process runs as administrator (needed to change Program Files).
+pub fn is_admin() -> bool {
+    // SAFETY: no arguments, returns a BOOL.
+    unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
+}

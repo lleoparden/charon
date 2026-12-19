@@ -35,7 +35,22 @@ const BLOCKED: &[&str] = &[
     "windowsapps",
     "windowspowershell",
     "charon",
+    // Edge and WebView2 (many apps depend on it), and Office's Click-to-Run service.
+    "microsoft",
+    "microsoft office",
 ];
+
+/// Folder names that often hold drivers or background services: moving them
+/// usually works, but the user should know what to undo if something breaks.
+const CAUTION: &[&str] = &[
+    "nvidia", "intel", "amd", "realtek", "asus", "msi", "dell", "hp", "lenovo", "razer", "corsair", "vmware",
+    "virtualbox", "oracle", "logitech", "steelseries", "acer", "gigabyte", "qualcomm", "broadcom",
+];
+
+pub fn needs_caution(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.split(|c: char| !c.is_alphanumeric()).any(|w| CAUTION.contains(&w))
+}
 
 pub fn is_blocked(name: &str) -> bool {
     let n = name.to_lowercase();
@@ -83,6 +98,12 @@ mod tests {
         assert!(is_blocked("Foo.charon-old"));
         assert!(!is_blocked("Mozilla Firefox"));
         assert!(!is_blocked("Epic Games"));
+        assert!(is_blocked("Microsoft"));
+        assert!(!is_blocked("Microsoft Visual Studio"));
+        assert!(needs_caution("NVIDIA Corporation"));
+        assert!(needs_caution("Oracle VM VirtualBox"));
+        assert!(!needs_caution("Mozilla Firefox"));
+        assert!(!needs_caution("Shpitzer")); // "hp" only as a whole word
     }
 
     #[test]

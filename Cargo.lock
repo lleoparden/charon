@@ -912,6 +912,7 @@ dependencies = [
 name = "charon"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "charon-core",
  "gpui-kit",
 ]

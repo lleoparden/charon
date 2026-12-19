@@ -1,0 +1,655 @@
+//! The Charon window: sidebar, lists, drive picker, progress and dialogs.
+//! All moving happens on a worker thread; a short ticker repaints progress.
+
+use charon_core::drives::{self, Drive};
+use charon_core::fsutil::tree_stats_lossy;
+use charon_core::mover::{self, Health, Outcome, Phase};
+use charon_core::store::{ItemKind, MoveRecord, Store};
+use charon_core::{busy, epic, scan};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::progress::Progress;
+use gpui_kit::component::sidebar::{Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Programs,
+    Games,
+    Moved,
+    About,
+}
+
+#[derive(Clone)]
+struct Item {
+    name: String,
+    path: PathBuf,
+    kind: ItemKind,
+    pending_update: bool,
+}
+
+struct Job {
+    title: String,
+    phase: Phase,
+    cancel: Arc<AtomicBool>,
+    result: Option<Result<Outcome, String>>,
+    back: bool,
+}
+
+#[derive(Default)]
+struct Shared {
+    /// None while the size is being measured.
+    sizes: HashMap<PathBuf, Option<u64>>,
+    job: Option<Job>,
+    notes: Vec<String>,
+    dirty: bool,
+}
+
+pub struct CharonApp {
+    page: Page,
+    programs: Vec<Item>,
+    games: Vec<Item>,
+    moves: Vec<MoveRecord>,
+    drives: Vec<Drive>,
+    target: Option<char>,
+    admin: bool,
+    epic_running: bool,
+    shared: Arc<Mutex<Shared>>,
+    store: Arc<Store>,
+    _ticker: Task<()>,
+}
+
+pub fn fmt_size(b: u64) -> String {
+    const K: f64 = 1024.0;
+    let f = b as f64;
+    if f >= K * K * K {
+        format!("{:.1} GB", f / (K * K * K))
+    } else if f >= K * K {
+        format!("{:.0} MB", f / (K * K))
+    } else {
+        format!("{:.0} KB", f / K)
+    }
+}
+
+fn alert(window: &mut Window, cx: &mut App, title: impl Into<SharedString>, desc: impl Into<SharedString>) {
+    let (t, d) = (title.into(), desc.into());
+    window.open_alert_dialog(cx, move |a, _, _| a.title(t.clone()).description(d.clone()));
+}
+
+/// Testing switch: `CHARON_TEST_ROOT=<folder>` lists only that folder instead of
+/// Program Files, keeps state there, and skips the admin check (dummy apps need none).
+fn test_root() -> Option<PathBuf> {
+    std::env::var_os("CHARON_TEST_ROOT").map(PathBuf::from).filter(|p| p.is_dir())
+}
+
+fn is_link(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+impl CharonApp {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let store = Arc::new(match test_root() {
+            Some(root) => Store::new(root.join("charon-state.json")),
+            None => Store::default_location(),
+        });
+        let shared = Arc::new(Mutex::new(Shared::default()));
+        {
+            // Repair anything a crash left half-done before the user can start a new move.
+            let (store, shared) = (store.clone(), shared.clone());
+            std::thread::spawn(move || {
+                let mut notes = Vec::new();
+                match mover::recover(&store) {
+                    Ok(Some(m)) => notes.push(m),
+                    Ok(None) => {}
+                    Err(e) => notes.push(format!("{e:#}")),
+                }
+                notes.extend(mover::clean_leftovers(&store));
+                let mut s = shared.lock().unwrap();
+                s.notes.extend(notes);
+                s.dirty = true;
+            });
+        }
+        let ticker = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(120)).await;
+                if this.update_in(cx, |app, window, cx| app.tick(window, cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut app = Self {
+            page: Page::Programs,
+            programs: Vec::new(),
+            games: Vec::new(),
+            moves: Vec::new(),
+            drives: Vec::new(),
+            target: None,
+            admin: false,
+            epic_running: false,
+            shared,
+            store,
+            _ticker: ticker,
+        };
+        app.refresh();
+        app
+    }
+
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut s = self.shared.lock().unwrap();
+        let finished = s.job.as_ref().is_some_and(|j| j.result.is_some());
+        let job = if finished { s.job.take() } else { None };
+        let notes = std::mem::take(&mut s.notes);
+        let dirty = std::mem::take(&mut s.dirty);
+        drop(s);
+        if let Some(job) = job {
+            self.refresh();
+            self.show_result(job, window, cx);
+        }
+        if !notes.is_empty() {
+            self.refresh();
+            alert(window, cx, "Charon fixed an unfinished move", notes.join("\n"));
+        }
+        if dirty || finished || !notes.is_empty() {
+            cx.notify();
+        }
+    }
+
+    fn refresh(&mut self) {
+        self.drives = drives::list();
+        let test = test_root();
+        self.admin = test.is_some() || charon_core::is_admin();
+        let roots = test.clone().map(|r| vec![r]).unwrap_or_else(scan::program_roots);
+        self.programs = scan::list_programs(&roots)
+            .into_iter()
+            .map(|p| Item { name: p.name, path: p.path, kind: ItemKind::Program, pending_update: false })
+            .collect();
+        // In test mode, Epic games come from a fake manifest folder inside the test root.
+        let manifests = test.map(|r| r.with_file_name("EpicManifests")).unwrap_or_else(epic::manifests_dir);
+        self.games = epic::list_games(&manifests)
+            .into_iter()
+            .filter(|g| !is_link(&g.path))
+            .map(|g| Item { name: g.name, path: g.path, kind: ItemKind::EpicGame, pending_update: g.incomplete })
+            .collect();
+        self.moves = self.store.load().map(|s| s.moves).unwrap_or_default();
+        self.epic_running = busy::is_running("EpicGamesLauncher.exe");
+        if !self.target.is_some_and(|t| self.drives.iter().any(|d| d.letter == t)) {
+            self.target = self.drives.iter().filter(|d| d.letter != 'C' && !d.removable).max_by_key(|d| d.free).map(|d| d.letter);
+        }
+        self.measure_sizes();
+    }
+
+    /// Measures folder sizes on a worker thread, biggest work last.
+    fn measure_sizes(&mut self) {
+        let todo: Vec<PathBuf> = {
+            let mut s = self.shared.lock().unwrap();
+            let todo: Vec<PathBuf> =
+                self.programs.iter().chain(&self.games).map(|i| i.path.clone()).filter(|p| !s.sizes.contains_key(p)).collect();
+            for p in &todo {
+                s.sizes.insert(p.clone(), None);
+            }
+            todo
+        };
+        if todo.is_empty() {
+            return;
+        }
+        let shared = self.shared.clone();
+        std::thread::spawn(move || {
+            for p in todo {
+                let bytes = tree_stats_lossy(&p).bytes;
+                let mut s = shared.lock().unwrap();
+                s.sizes.insert(p, Some(bytes));
+                s.dirty = true;
+            }
+        });
+    }
+
+    fn size_of(&self, p: &Path) -> Option<u64> {
+        self.shared.lock().unwrap().sizes.get(p).copied().flatten()
+    }
+
+    fn busy(&self) -> bool {
+        self.shared.lock().unwrap().job.is_some()
+    }
+
+    fn confirm_move(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.target else { return };
+        let Some(dest) = scan::dest_for(&item.path, target) else {
+            alert(window, cx, "Can't move this", format!("{} can't be moved.", item.path.display()));
+            return;
+        };
+        if item.kind == ItemKind::EpicGame && busy::is_running("EpicGamesLauncher.exe") {
+            alert(window, cx, "Close the Epic Games Launcher first", "Quit it from the tray icon too, then try again, so it doesn't update the game while Charon copies it.");
+            return;
+        }
+        let size = self.size_of(&item.path).map(fmt_size).unwrap_or_else(|| "the files".into());
+        let mut desc = format!(
+            "Charon will copy {size} to {}, check every file, then leave a link at the old place so {} keeps working.\n\nClose {} before you continue.",
+            dest.display(),
+            item.name,
+            item.name
+        );
+        if self.drives.iter().any(|d| Some(d.letter) == self.target && d.removable) {
+            desc.push_str("\n\nThis is a removable drive: while it's unplugged, this program won't start.");
+        }
+        if scan::needs_caution(&item.name) {
+            desc.push_str("\n\nThis folder may hold drivers or background services. If something stops working after the move, move it back from the Moved page.");
+        }
+        let desc: SharedString = desc.into();
+        let title: SharedString = format!("Move {} to {target}:?", item.name).into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, item, dest) = (entity.clone(), item.clone(), dest.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("Move").show_cancel(true).on_ok(move |_, _, cx| {
+                let (item, dest) = (item.clone(), dest.clone());
+                let _ = entity.update(cx, |app, cx| app.start_move(item, dest, cx));
+                true
+            })
+        });
+    }
+
+    fn confirm_back(&mut self, record: MoveRecord, window: &mut Window, cx: &mut Context<Self>) {
+        let desc: SharedString = format!(
+            "Charon will copy {} back to {}, check every file, then delete the copy on {}.\n\nClose {} before you continue.",
+            fmt_size(record.bytes),
+            record.source.display(),
+            record.dest.display(),
+            record.name
+        )
+        .into();
+        let title: SharedString = format!("Move {} back?", record.name).into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, record) = (entity.clone(), record.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("Move back").show_cancel(true).on_ok(move |_, _, cx| {
+                let record = record.clone();
+                let _ = entity.update(cx, |app, cx| app.start_back(record, cx));
+                true
+            })
+        });
+    }
+
+    fn start_job(&mut self, title: String, back: bool, cx: &mut Context<Self>, work: impl FnOnce(&mut dyn FnMut(Phase), &AtomicBool) -> anyhow::Result<Outcome> + Send + 'static) {
+        if self.busy() {
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.shared.lock().unwrap().job = Some(Job { title, phase: Phase::Checking, cancel: cancel.clone(), result: None, back });
+        let shared = self.shared.clone();
+        std::thread::spawn(move || {
+            let progress_shared = shared.clone();
+            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                work(
+                    &mut |p| {
+                        let mut s = progress_shared.lock().unwrap();
+                        if let Some(j) = s.job.as_mut() {
+                            j.phase = p;
+                        }
+                        s.dirty = true;
+                    },
+                    &cancel,
+                )
+            }));
+            let result = match run {
+                Ok(r) => r.map_err(|e| format!("{e:#}")),
+                Err(_) => Err("Charon hit an internal error. Restart it; it will check the folder on start.".into()),
+            };
+            let mut s = shared.lock().unwrap();
+            if let Some(j) = s.job.as_mut() {
+                j.result = Some(result);
+            }
+            s.dirty = true;
+        });
+        cx.notify();
+    }
+
+    fn start_move(&mut self, item: Item, dest: PathBuf, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        let title = format!("Moving {} to {}", item.name, dest.display());
+        self.start_job(title, false, cx, move |progress, cancel| {
+            mover::move_out(&store, &item.name, item.kind, &item.path, &dest, progress, cancel)
+        });
+    }
+
+    fn start_back(&mut self, record: MoveRecord, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        let title = format!("Moving {} back to {}", record.name, record.source.display());
+        self.start_job(title, true, cx, move |progress, cancel| mover::move_back(&store, &record, progress, cancel));
+    }
+
+    fn show_result(&mut self, job: Job, window: &mut Window, cx: &mut Context<Self>) {
+        match job.result {
+            Some(Ok(o)) => {
+                let r = &o.record;
+                let mut desc = if job.back {
+                    format!("{} is back in {}.", r.name, r.source.display())
+                } else {
+                    format!(
+                        "{} now lives in {} and still opens from its old place. Freed {} on {}:.",
+                        r.name,
+                        r.dest.display(),
+                        fmt_size(r.bytes),
+                        drives::letter_of(&r.source).unwrap_or('C')
+                    )
+                };
+                if let Some(w) = o.warning {
+                    desc.push_str("\n\n");
+                    desc.push_str(&w);
+                }
+                alert(window, cx, if job.back { "Moved back" } else { "Moved" }, desc);
+            }
+            Some(Err(e)) => alert(window, cx, if job.back { "Couldn't move it back" } else { "Couldn't move it" }, e),
+            None => {}
+        }
+    }
+
+    // ---------- rendering ----------
+
+    fn nav_item(&self, label: &'static str, icon: IconName, page: Page, cx: &mut Context<Self>) -> SidebarMenuItem {
+        SidebarMenuItem::new(label).id(label).icon(icon).active(self.page == page).on_click(cx.listener(move |this, _, _, cx| {
+            this.page = page;
+            this.refresh();
+            cx.notify();
+        }))
+    }
+
+    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let system = self.drives.iter().find(|d| d.letter == 'C');
+        Sidebar::new("nav")
+            .w(px(232.))
+            .header(
+                SidebarHeader::new().child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size_8()
+                                .rounded(theme.radius)
+                                .bg(theme.primary)
+                                .text_color(theme.primary_foreground)
+                                .child(Icon::new(IconName::Sailboat)),
+                        )
+                        .child(v_flex().child(div().font_weight(FontWeight::SEMIBOLD).child("Charon")).child(div().text_xs().text_color(theme.muted_foreground).child("Free up your C: drive"))),
+                ),
+            )
+            .child(
+                SidebarGroup::new("Move").child(SidebarMenu::new().children([
+                    self.nav_item("Programs", IconName::Package, Page::Programs, cx),
+                    self.nav_item("Epic Games", IconName::Gamepad2, Page::Games, cx),
+                    self.nav_item("Moved", IconName::ArrowLeftRight, Page::Moved, cx),
+                ])),
+            )
+            .child(SidebarGroup::new("Charon").child(SidebarMenu::new().child(self.nav_item("About", IconName::Info, Page::About, cx))))
+            .footer(SidebarFooter::new().when_some(system, |this, c| {
+                let used = c.total.saturating_sub(c.free);
+                this.child(
+                    v_flex()
+                        .w_full()
+                        .gap_1()
+                        .child(h_flex().gap_2().items_center().child(Icon::new(IconName::HardDrive).small()).child(div().text_sm().child("Drive C:")))
+                        .child(Progress::new("c-usage").value(used as f32 * 100. / c.total.max(1) as f32))
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!("{} free of {}", fmt_size(c.free), fmt_size(c.total)))),
+                )
+            }))
+    }
+
+    fn header(&self, title: &str, subtitle: &str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        v_flex()
+            .gap_1()
+            .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(subtitle.to_string()))
+    }
+
+    fn banner(&self, icon: IconName, text: &'static str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        h_flex()
+            .gap_3()
+            .items_center()
+            .px_4()
+            .py_3()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.warning)
+            .bg(theme.warning.opacity(0.08))
+            .child(Icon::new(icon).text_color(theme.warning))
+            .child(div().flex_1().min_w_0().text_sm().child(text))
+    }
+
+    fn drive_picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        h_flex()
+            .gap_2()
+            .items_center()
+            .flex_wrap()
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child("Move to"))
+            .children(self.drives.iter().map(|d| {
+                let letter = d.letter;
+                let label = if d.label.is_empty() { format!("{letter}:  {} free", fmt_size(d.free)) } else { format!("{letter}: {}  ·  {} free", d.label, fmt_size(d.free)) };
+                Button::new(SharedString::from(format!("drive-{letter}")))
+                    .small()
+                    .icon(Icon::new(IconName::HardDrive))
+                    .label(label)
+                    .selected(self.target == Some(letter))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.target = Some(letter);
+                        cx.notify();
+                    }))
+            }))
+            .child(
+                Button::new("refresh").small().ghost().icon(Icon::new(IconName::RefreshCw)).tooltip("Refresh").on_click(cx.listener(|this, _, _, cx| {
+                    this.shared.lock().unwrap().sizes.clear();
+                    this.refresh();
+                    cx.notify();
+                })),
+            )
+    }
+
+    fn row(&self, icon: IconName, title: String, subtitle: String, right: String, action: impl IntoElement, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        h_flex()
+            .gap_3()
+            .items_center()
+            .px_4()
+            .py_3()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background.opacity(0.55))
+            .child(Icon::new(icon).text_color(theme.muted_foreground))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().font_weight(FontWeight::MEDIUM).child(title))
+                    .child(div().truncate().text_xs().text_color(theme.muted_foreground).child(subtitle)),
+            )
+            .child(div().text_sm().text_color(theme.muted_foreground).child(right))
+            .child(action)
+    }
+
+    fn item_list(&self, items: &[Item], icon: IconName, empty: &str, cx: &mut Context<Self>) -> AnyElement {
+        if items.is_empty() {
+            return div().py_8().text_color(cx.theme().muted_foreground).child(empty.to_string()).into_any_element();
+        }
+        let mut sorted: Vec<(Item, Option<u64>)> = items.iter().map(|i| (i.clone(), self.size_of(&i.path))).collect();
+        sorted.sort_by(|a, b| b.1.unwrap_or(0).cmp(&a.1.unwrap_or(0)).then_with(|| a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase())));
+        let busy = self.busy();
+        let target = self.target;
+        let needs_admin = !self.admin;
+        let rows: Vec<Div> = sorted
+            .into_iter()
+            .map(|(item, size)| {
+                let same_drive = target.is_some() && drives::letter_of(&item.path) == target;
+                let size_text = size.map(fmt_size).unwrap_or_else(|| "measuring…".into());
+                let mut subtitle = item.path.display().to_string();
+                if item.pending_update {
+                    subtitle.push_str("  ·  Epic shows an update waiting for this game");
+                }
+                let tooltip: SharedString = if same_drive {
+                    "Already on this drive. Pick another drive above.".into()
+                } else if needs_admin {
+                    "Run Charon as administrator to move programs.".into()
+                } else {
+                    format!("Move to {}:", target.unwrap_or('?')).into()
+                };
+                let it = item.clone();
+                let button = Button::new(SharedString::from(format!("move-{}", item.path.display())))
+                    .small()
+                    .primary()
+                    .label("Move")
+                    .icon(Icon::new(IconName::ArrowRight))
+                    .tooltip(tooltip)
+                    .disabled(busy || target.is_none() || same_drive || needs_admin)
+                    .on_click(cx.listener(move |this, _, window, cx| this.confirm_move(it.clone(), window, cx)));
+                self.row(icon.clone(), item.name.clone(), subtitle, size_text, button, cx)
+            })
+            .collect();
+        div().id("item-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)).into_any_element()
+    }
+
+    fn moved_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.moves.is_empty() {
+            return div().py_8().text_color(cx.theme().muted_foreground).child("Nothing moved yet. Pick a program or game and press Move.").into_any_element();
+        }
+        let busy = self.busy();
+        let needs_admin = !self.admin;
+        let rows: Vec<Div> = self
+            .moves
+            .iter()
+            .map(|r| {
+                let health = mover::health(r);
+                let status = match health {
+                    Health::Ok => fmt_size(r.bytes),
+                    Health::DriveMissing => "Drive not connected".into(),
+                    Health::Broken => "Link or files missing".into(),
+                };
+                let rec = r.clone();
+                let button = Button::new(SharedString::from(format!("back-{}", r.source.display())))
+                    .small()
+                    .outline()
+                    .label("Move back")
+                    .icon(Icon::new(IconName::Undo2))
+                    .disabled(busy || health != Health::Ok || needs_admin)
+                    .on_click(cx.listener(move |this, _, window, cx| this.confirm_back(rec.clone(), window, cx)));
+                let icon = if r.kind == ItemKind::EpicGame { IconName::Gamepad2 } else { IconName::Package };
+                self.row(icon, r.name.clone(), format!("{}  →  {}", r.source.display(), r.dest.display()), status, button, cx)
+            })
+            .collect();
+        div().id("moved-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)).into_any_element()
+    }
+
+    fn job_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let s = self.shared.lock().unwrap();
+        let job = s.job.as_ref()?;
+        let (pct, text, can_cancel) = match job.phase {
+            Phase::Checking => (0., "Checking…".to_string(), true),
+            Phase::Copying { done, total } => (
+                if total == 0 { 100. } else { (done.min(total) as f64 * 100. / total as f64) as f32 },
+                format!("Copying {} of {}", fmt_size(done.min(total)), fmt_size(total)),
+                true,
+            ),
+            Phase::Verifying => (100., "Checking the copy…".into(), false),
+            Phase::Switching => (100., "Switching to the new place…".into(), false),
+            Phase::Cleaning => (100., "Deleting the old copy…".into(), false),
+        };
+        let cancel = job.cancel.clone();
+        let title = job.title.clone();
+        drop(s);
+        let theme = cx.theme();
+        Some(
+            v_flex()
+                .gap_2()
+                .p_4()
+                .rounded(theme.radius_lg)
+                .border_1()
+                .border_color(theme.primary)
+                .bg(theme.background.opacity(0.7))
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).child(title))
+                        .child(Button::new("cancel-job").small().ghost().label("Cancel").disabled(!can_cancel).on_click(move |_, _, _| cancel.store(true, Ordering::Relaxed))),
+                )
+                .child(Progress::new("job-progress").value(pct))
+                .child(div().text_xs().text_color(theme.muted_foreground).child(text)),
+        )
+    }
+
+    fn about(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let muted = cx.theme().muted_foreground;
+        let p = |t: &str| div().text_sm().child(t.to_string());
+        v_flex()
+            .gap_3()
+            .max_w(px(640.))
+            .child(p("Charon moves a program's folder to another drive, then leaves a link (a Windows junction) at the old place. Windows, shortcuts, updaters and uninstallers keep using the old path, and the link sends them to the new drive. The space is freed on C:."))
+            .child(p("Every move copies the files first, checks each one, and only then deletes the original. If anything fails, Charon puts everything back. If your PC turns off mid-move, Charon finishes or undoes it the next time it starts."))
+            .child(p("Close a program before moving it. Keep the target drive connected: a program on a removed drive won't start until the drive is back."))
+            .child(p("Charon never moves Windows' own folders or Microsoft Store apps (use Settings › Apps for those)."))
+            .child(div().text_xs().text_color(muted).child(format!("Version {} · Saved moves: {}", env!("CARGO_PKG_VERSION"), self.store.path().display())))
+    }
+}
+
+impl Render for CharonApp {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (title, subtitle) = match self.page {
+            Page::Programs => ("Programs", "Folders in Program Files, biggest first. Pick a drive, then press Move."),
+            Page::Games => ("Epic Games", "Games installed with the Epic Games Launcher, which has no move option of its own."),
+            Page::Moved => ("Moved", "Everything Charon has moved. Move something back any time."),
+            Page::About => ("About Charon", "How moving works, and what Charon won't touch."),
+        };
+        let content: AnyElement = match self.page {
+            Page::Programs => self.item_list(&self.programs, IconName::Package, "No programs found in Program Files.", cx),
+            Page::Games => self.item_list(&self.games, IconName::Gamepad2, "No Epic Games games found.", cx),
+            Page::Moved => self.moved_list(cx),
+            Page::About => self.about(cx).into_any_element(),
+        };
+        let show_picker = matches!(self.page, Page::Programs | Page::Games);
+        let job = self.job_card(cx);
+        h_flex()
+            .size_full()
+            .text_color(cx.theme().foreground)
+            .child(self.sidebar(cx))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .px_8()
+                    .pt_6()
+                    .gap_4()
+                    .child(self.header(title, subtitle, cx))
+                    .when(!self.admin && self.page != Page::About, |this| {
+                        this.child(self.banner(IconName::ShieldAlert, "Charon is not running as administrator, so it can't change Program Files. Right-click Charon and choose Run as administrator.", cx))
+                    })
+                    .when(self.page == Page::Games && self.epic_running, |this| {
+                        this.child(self.banner(IconName::TriangleAlert, "The Epic Games Launcher is running. Quit it (tray icon too) before moving a game.", cx))
+                    })
+                    .when_some(job, |this, card| this.child(card))
+                    .when(show_picker, |this| this.child(self.drive_picker(cx)))
+                    .child(content),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fmt_size;
+
+    #[test]
+    fn sizes_read_well() {
+        assert_eq!(fmt_size(500), "0 KB");
+        assert_eq!(fmt_size(5 * 1024 * 1024), "5 MB");
+        assert_eq!(fmt_size(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
+    }
+}
