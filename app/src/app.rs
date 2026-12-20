@@ -130,6 +130,8 @@ pub struct CharonApp {
     updates: updates_page::Updates,
     installer: install_page::Installer,
     selfupdate: selfupdate_page::SelfUpdate,
+    /// Window place last written to window.txt.
+    saved_bounds: String,
     tweaks: tweaks_page::Tweaks,
     dupes: dupes_page::Dupes,
     _ticker: Task<()>,
@@ -257,6 +259,7 @@ impl CharonApp {
             updates: Default::default(),
             installer: install_page::Installer::new(window, cx),
             selfupdate: Default::default(),
+            saved_bounds: String::new(),
             tweaks: Default::default(),
             dupes: Default::default(),
             _ticker: ticker,
@@ -266,6 +269,11 @@ impl CharonApp {
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(t) = bounds_text(window.window_bounds()).filter(|t| *t != self.saved_bounds) {
+            let _ = std::fs::create_dir_all(window_file().parent().unwrap());
+            let _ = std::fs::write(window_file(), &t);
+            self.saved_bounds = t;
+        }
         let mut s = self.shared.lock().unwrap();
         let finished = s.job.as_ref().is_some_and(|j| j.result.is_some());
         let job = if finished { s.job.take() } else { None };
@@ -1058,4 +1066,31 @@ where
             .item(PopupMenuItem::new("Copy path").icon(IconName::Copy).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.display().to_string()))))
     })
     .into_any_element()
+}
+
+fn window_file() -> PathBuf {
+    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(r"Charon\window.txt")
+}
+
+/// "x y width height maximized", as last left by the user.
+fn bounds_text(b: WindowBounds) -> Option<String> {
+    let (r, max) = match b {
+        WindowBounds::Windowed(r) => (r, 0),
+        WindowBounds::Maximized(r) => (r, 1),
+        WindowBounds::Fullscreen(_) => return None,
+    };
+    let f = |p: Pixels| f32::from(p).round() as i32;
+    // Minimized windows report tiny sizes: not worth keeping.
+    (f(r.size.width) >= 400 && f(r.size.height) >= 300).then(|| format!("{} {} {} {} {max}", f(r.origin.x), f(r.origin.y), f(r.size.width), f(r.size.height)))
+}
+
+/// The size and place Charon had when it was last used, if it's still on a screen.
+pub fn saved_window_bounds(cx: &App) -> Option<WindowBounds> {
+    let text = std::fs::read_to_string(window_file()).ok()?;
+    let n: Vec<f32> = text.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+    let [x, y, w, h, max] = n[..] else { return None };
+    let r = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+    // A monitor may have been unplugged since: only reuse a place that's still visible.
+    let visible = cx.displays().iter().any(|d| d.bounds().contains(&point(px(x + 40.), px(y + 20.))));
+    visible.then(|| if max == 1.0 { WindowBounds::Maximized(r) } else { WindowBounds::Windowed(r) })
 }
