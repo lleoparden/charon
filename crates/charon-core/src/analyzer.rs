@@ -319,6 +319,11 @@ pub fn suggestions(s: &Scan) -> Vec<Suggestion> {
         (local.join(r"Docker\wsl"), Advice::Tip, "Docker's disk", "Move it in Docker Desktop: Settings › Resources › Advanced › Disk image location."),
         (local.join("wsl"), Advice::Tip, "Linux (WSL) disks", "In a terminal run as admin: wsl --shutdown, then wsl --manage <name> --move <new folder>."),
         (local.join(r"Temp"), Advice::Clean, "Temporary files", "Clean them on the Cleanup page."),
+        (PathBuf::from(r"C:\AMD"), Advice::Clean, "AMD driver installer leftovers", "Clean them on the Cleanup page (Driver installer leftovers). Your drivers keep working."),
+        (PathBuf::from(r"C:\NVIDIA"), Advice::Clean, "NVIDIA driver installer leftovers", "Clean them on the Cleanup page (Driver installer leftovers)."),
+        (local.join(r"Spotify\Data"), Advice::Clean, "Spotify cache", "Clean it on the Cleanup page (App caches). Spotify downloads songs again as you play them."),
+        (env("APPDATA").unwrap_or_default().join(r"discord\Cache"), Advice::Clean, "Discord cache", "Clean it on the Cleanup page (App caches)."),
+        (local.join(r"Steam\htmlcache"), Advice::Clean, "Steam web cache", "Clean it on the Cleanup page (App caches)."),
         (pf86.join(r"Steam\steamapps"), Advice::Tip, "Steam games", "Use Steam: Settings › Storage, pick a game and Move, so Steam keeps track of it."),
     ];
     let mut out: Vec<Suggestion> = Vec::new();
@@ -326,7 +331,7 @@ pub fn suggestions(s: &Scan) -> Vec<Suggestion> {
     for (path, advice, title, text) in known {
         if let Some(id) = s.find(&path) {
             let size = s.nodes[id as usize].size;
-            if size >= GB {
+            if size >= if advice == Advice::Clean { 200 << 20 } else { GB } {
                 taken.push(path.clone());
                 out.push(Suggestion { node: id, path, size, advice, title: title.into(), text: text.into() });
             }
@@ -459,7 +464,7 @@ mod tests {
         let s = scan(&home, &ScanProgress::default(), &AtomicBool::new(false));
         let sug = suggestions(&s);
         assert!(sug.windows(2).all(|w| w[0].size >= w[1].size));
-        assert!(sug.iter().all(|x| x.size >= GB && crate::fsutil::is_within(&x.path, &home)));
+        assert!(sug.iter().all(|x| x.size >= 200 << 20 && crate::fsutil::is_within(&x.path, &home)));
         assert!(sug.iter().filter(|x| x.advice == Advice::Move).all(|x| crate::scan::can_move(&x.path).is_ok()), "{sug:#?}");
     }
 
