@@ -923,7 +923,7 @@ dependencies = [
 
 [[package]]
 name = "charon"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "charon-core",
@@ -933,7 +933,7 @@ dependencies = [
 
 [[package]]
 name = "charon-core"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "blake3",
