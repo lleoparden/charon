@@ -1,63 +1,74 @@
 # Charon
 
-**An all-in-one tool for a full C: drive, and for keeping Windows tidy.**
+**Free up your C: drive. Move programs to another drive without breaking them.**
 
-Charon moves programs off C: without breaking them, shows what fills your drives,
-removes programs completely, cleans junk, and checks how your PC is doing.
+[Website](https://lleoparden.github.io/charon/) ·
+[Download](https://github.com/lleoparden/charon/releases/latest) ·
+[Report a problem](https://github.com/lleoparden/charon/issues)
 
-![Charon](docs/screenshot.png)
+![Charon's Disk Analyzer](docs/shot-analyzer.png)
+
+Charon moves a program's folder to another drive and leaves a link (an NTFS junction)
+at the old place, so Windows, shortcuts, updaters and uninstallers keep working. Around
+that it gathers the tools you reach for when C: is full: a disk analyzer, a complete
+uninstaller, cleanup, duplicates, startup, app updates and installs, PC health and tweaks.
 
 ## Tools
 
 | Storage | |
 |---|---|
-| **Programs / Epic Games** | Move a program or an Epic game to another drive. A link stays at the old place, so everything keeps working. |
-| **Moved** | Move something back to C:, or on to another drive (the one link is re-pointed, never chained). |
-| **Disk Analyzer** | WizTree-style scan: folders by size, a treemap, the biggest files, space per file type. Send things to the Recycle Bin. |
-| **Duplicates** | Finds identical files by content (not name). Keeps at least one copy. |
-| **Cleanup** | Temp files, Windows Update downloads, crash dumps, browser/shader/developer caches, the Recycle Bin, the hibernation file and old Windows update files. |
+| **Programs / Epic Games** | Move a program, an Epic game or any big folder to another drive. |
+| **Moved** | Move it back, or on to another drive. The one link is re-pointed, never chained. |
+| **Disk Analyzer** | Folders by size, a treemap, the largest files and file types, with suggestions. Export to CSV. |
+| **Duplicates** | Finds identical files by their contents. Always keeps at least one copy. |
+| **Cleanup** | Temp, Windows Update, crash dumps, browser, shader, developer and game-launcher caches, and more. Optional weekly run. |
 
 | Apps | |
 |---|---|
-| **Uninstaller** | Runs the program's own uninstaller, then finds the folders, shortcuts and registry entries it left behind. |
-| **Startup** | Turn programs that start with Windows on or off (the same switch Task Manager uses). |
-| **Updates** | Lists apps with newer versions (via winget) and updates one or all. |
+| **Uninstaller** | The app's own uninstaller, then the folders and registry entries it left behind. Store apps too. |
+| **Startup** | Turn startup programs and logon tasks on or off. |
+| **Updates** | Newer versions found by winget; update one or all, or ignore one. |
+| **Install apps** | Ready-made sets (Essentials, Developer, Designer, Gamer, Student, Office worker), search all of winget, save your app list and install it on a new PC. |
 
 | System | |
 |---|---|
-| **PC Health** | Live CPU and memory, disk health (SSD wear and temperature as admin), graphics, battery, and plain-language tips. |
-| **Tweaks** | Reversible settings: file extensions, the classic right-click menu, no Start-menu ads or Bing results, taskbar options, privacy, power plan. |
+| **PC Health** | Live CPU and memory, top programs, disk health (NVMe data written, wear, temperature), graphics, battery, and a plain-language health check. |
+| **Tweaks** | Reversible Windows settings and a one-click Debloat for ads and tracking. |
+
+Right-click any file or folder for *Open file location* and *Copy path*. Ctrl+F searches the
+page, Ctrl+1 to Ctrl+9 switch pages. Charon updates itself.
 
 ## Use it
 
-Download `charon.exe` from Releases and run it. Windows asks for admin rights, which
-Charon needs to change Program Files.
+Download `charon.exe` from [Releases](https://github.com/lleoparden/charon/releases/latest)
+and run it. Windows asks for admin rights, which Charon needs to change Program Files. Each
+release lists the SHA-256 of the exe.
 
 ## Safety
 
-- **Moves** copy first, check every file, and only then delete the original. Any failure
-  puts everything back. A move cut off by a crash is finished or undone on the next start
-  (journal in `%ProgramData%\Charon\state.json`).
-- **Deletes** (leftovers, duplicates, analyzer) go to the Recycle Bin. Registry keys are exported to
-  `%ProgramData%\Charon\backups\*.reg` before removal. Leftovers match by exact name only, and never
-  include generic names, shared registry branches or folders that hold another installed program.
-- **Cleanup** deletes only the contents of known cache folders, skips links, files in use and
-  temp files from the last day.
-- Never touched: Windows' own folders, Program Files roots, `$`-system folders, Store apps.
+- **Moves** copy first, check every file, and only then delete the original. Any failure puts
+  everything back. A move cut off by a crash is finished or undone on the next start (journal in
+  `%ProgramData%\Charon\state.json`).
+- **Removals** (leftovers, duplicates, analyzer files) go to the Recycle Bin. Registry keys are
+  exported to `%ProgramData%\Charon\backups\*.reg` first. Leftovers match by exact name only.
+- **Cleanup** empties only known cache folders, and skips links, files in use and recent temp files.
+- **Tweaks** change your user settings, or machine settings only as Windows policy values; every
+  one can be switched back.
+- Windows' own folders and Program Files roots are never moved or deleted.
 
 ## Build
 
 ```powershell
 cargo build --release          # target\release\charon.exe
-cargo test -p charon-core      # engine tests
+cargo test --workspace         # engine and UI helper tests
 ```
 
 Needs Rust 1.100+ and the MSVC build tools. The UI uses [GPUI Kit](https://gpui-kit.com).
 
-`CHARON_TEST_ROOT=<folder>` runs Charon against dummy data: Programs lists only that folder, the
+Set `CHARON_TEST_ROOT=<folder>` to run against dummy data: Programs lists only that folder, the
 Uninstaller and Startup show only "Charon Dummy" entries, Cleanup and Tweaks use test targets,
-and Updates can't install anything.
+and nothing can be installed, updated or removed from the real system.
 
 ## License
 
-MIT
+[MIT](LICENSE)

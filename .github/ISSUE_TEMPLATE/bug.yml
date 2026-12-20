@@ -1,0 +1,16 @@
+name: Something went wrong
+description: Charon did something unexpected
+body:
+  - type: textarea
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Charon version
+      description: Shown in Settings.
+  - type: input
+    attributes:
+      label: Windows version

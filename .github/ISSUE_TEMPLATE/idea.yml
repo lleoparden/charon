@@ -1,0 +1,9 @@
+name: An idea
+description: Something Charon could do
+body:
+  - type: textarea
+    attributes:
+      label: The idea
+      description: What would you like Charon to do, and why?
+    validations:
+      required: true

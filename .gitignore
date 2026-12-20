@@ -1,3 +1,9 @@
 ﻿/target
 *.charon-partial
 .claude/
+
+# Local working notes (machine-specific)
+PROGRESS.md
+
+# Design tooling state
+.hallmark/
