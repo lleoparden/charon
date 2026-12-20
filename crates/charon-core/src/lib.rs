@@ -15,6 +15,7 @@ pub mod install;
 pub mod mover;
 pub mod scan;
 pub mod selfupdate;
+pub mod shellmenu;
 pub mod shortcut;
 pub mod repair;
 pub mod startup;

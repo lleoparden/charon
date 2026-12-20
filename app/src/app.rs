@@ -1049,7 +1049,27 @@ impl CharonApp {
                         }
                         cx.notify();
                     })))
-            })), cx))
+            }))
+            .child({
+                // Test mode writes the entries to a scratch branch, never the real Explorer menu.
+                let base = if test_root().is_some() { r"Software\CharonTestClasses" } else { charon_core::shellmenu::CLASSES };
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(v_flex().flex_1().min_w_0().child(div().text_sm().child("Charon in Explorer's right-click menu")).child(div().text_xs().text_color(muted).child("\"Check hash with Charon\" on files and \"Move to another drive with Charon\" on folders. On Windows 11 they're under Show more options.")))
+                    .child(gpui_kit::component::switch::Switch::new("shellmenu").checked(charon_core::shellmenu::installed(base)).on_change(cx.listener(move |_, v: &bool, window, cx| {
+                        let r = match std::env::current_exe() {
+                            Ok(exe) if *v => charon_core::shellmenu::install(base, &exe),
+                            Ok(_) => charon_core::shellmenu::remove(base),
+                            Err(e) => Err(e.into()),
+                        };
+                        match r {
+                            Err(e) => alert(window, cx, "Couldn't change the right-click menu", format!("{e:#}")),
+                            Ok(()) => toast(window, cx, if *v { "Added to Explorer's right-click menu" } else { "Removed from Explorer's right-click menu" }),
+                        }
+                        cx.notify();
+                    })))
+            }), cx))
             .child(settings_card("Updates", self.self_update_settings(cx), cx))
             .child(settings_card(
                 "Keyboard",
