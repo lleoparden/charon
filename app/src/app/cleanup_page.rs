@@ -11,6 +11,8 @@ pub(super) struct Cleanup {
     /// Filled in by a worker thread; None while measuring.
     sizes: Arc<Mutex<Vec<Option<u64>>>>,
     loaded: bool,
+    /// Category whose folder list is shown.
+    open: Option<usize>,
 }
 
 fn current_targets() -> Vec<Target> {
@@ -133,7 +135,21 @@ impl CharonApp {
                             .flex_1()
                             .min_w_0()
                             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(t.name))
-                            .child(div().text_xs().text_color(theme.muted_foreground).child(t.about)),
+                            .child(div().text_xs().text_color(theme.muted_foreground).child(t.about))
+                            .child(div().id(SharedString::from(format!("junk-more-{i}"))).text_xs().text_color(theme.primary).cursor_pointer().child(if self.cleanup.open == Some(i) { "Hide folders" } else { "Show folders" }).on_click(cx.listener(move |this, _, _, cx| {
+                                this.cleanup.open = if this.cleanup.open == Some(i) { None } else { Some(i) };
+                                cx.notify();
+                            })))
+                            .when(self.cleanup.open == Some(i), |d| {
+                                let dirs: Vec<String> = match &t.kind {
+                                    cleanup::Kind::Folders(v) => v.iter().filter(|p| p.exists()).map(|p| p.display().to_string()).collect(),
+                                    cleanup::Kind::OldFiles(p) | cleanup::Kind::EmptyFolders(p) => vec![p.display().to_string()],
+                                    cleanup::Kind::RecycleBin => vec!["The Recycle Bin on every drive".into()],
+                                    cleanup::Kind::Hibernation => vec!["C:\\hiberfil.sys (via powercfg)".into()],
+                                    cleanup::Kind::ComponentStore => vec!["C:\\Windows\\WinSxS (via DISM)".into()],
+                                };
+                                d.children(if dirs.is_empty() { vec!["None of its folders exist on this PC.".to_string()] } else { dirs }.into_iter().map(|p| div().text_xs().text_color(theme.muted_foreground).child(p)))
+                            }),
                     )
                     .child(div().w(px(100.)).text_sm().text_right().text_color(if locked { theme.muted_foreground } else { theme.foreground }).child(size))
                     .into_any_element()
