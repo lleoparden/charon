@@ -28,6 +28,7 @@ mod updates_page;
 mod tweaks_page;
 mod dupes_page;
 mod install_page;
+mod selfupdate_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -128,6 +129,7 @@ pub struct CharonApp {
     startup: startup_page::Startup,
     updates: updates_page::Updates,
     installer: install_page::Installer,
+    selfupdate: selfupdate_page::SelfUpdate,
     tweaks: tweaks_page::Tweaks,
     dupes: dupes_page::Dupes,
     _ticker: Task<()>,
@@ -254,6 +256,7 @@ impl CharonApp {
             startup: Default::default(),
             updates: Default::default(),
             installer: install_page::Installer::new(window, cx),
+            selfupdate: Default::default(),
             tweaks: Default::default(),
             dupes: Default::default(),
             _ticker: ticker,
@@ -927,6 +930,9 @@ impl CharonApp {
             )
             .children(last_auto_clean().map(|t| div().text_xs().text_color(muted).child(t)))
             .child(div().h(px(8.)))
+            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Updates"))
+            .child(self.self_update_settings(cx))
+            .child(div().h(px(8.)))
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("How Charon works"))
             .child(p("Charon moves a program's folder to another drive, then leaves a link (a Windows junction) at the old place. Windows, shortcuts, updaters and uninstallers keep using the old path, and the link sends them to the new drive. The space is freed on C:."))
             .child(p("Every move copies the files first, checks each one, and only then deletes the original. If anything fails, Charon puts everything back. If your PC turns off mid-move, Charon finishes or undoes it the next time it starts."))
@@ -981,6 +987,8 @@ impl Render for CharonApp {
             Page::Dupes => self.dupes_page(cx),
             Page::About => self.about(cx).into_any_element(),
         };
+        self.maybe_check_self_update();
+        let update_banner = self.self_update_banner(cx);
         let show_picker = matches!(self.page, Page::Programs | Page::Games) || (self.page == Page::Moved && !self.moves.is_empty());
         let job = self.job_card(cx);
         h_flex()
@@ -996,6 +1004,7 @@ impl Render for CharonApp {
                     .pt_6()
                     .gap_4()
                     .child(self.header(title, subtitle, cx))
+                    .children(update_banner)
                     .when(!self.admin && self.page != Page::About, |this| {
                         this.child(self.banner(IconName::ShieldAlert, "Charon is not running as administrator, so it can't change Program Files. Right-click Charon and choose Run as administrator.", cx))
                     })

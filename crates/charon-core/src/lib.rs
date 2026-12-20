@@ -13,6 +13,7 @@ pub mod health;
 pub mod install;
 pub mod mover;
 pub mod scan;
+pub mod selfupdate;
 pub mod repair;
 pub mod startup;
 pub mod store;
@@ -45,4 +46,54 @@ pub fn relaunch_as_admin() -> bool {
         )
     };
     r as isize > 32
+}
+
+const INSTANCE_MUTEX: &str = "Local\\CharonSingleInstance";
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+/// If Charon is already open, brings its window to the front and returns true.
+/// Only looks: the running copy keeps the lock (see `claim_single_instance`).
+pub fn focus_running_instance() -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow};
+    let name = wide(INSTANCE_MUTEX);
+    let h = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    let err = unsafe { GetLastError() };
+    if !h.is_null() {
+        unsafe { CloseHandle(h) };
+    }
+    // An admin copy's mutex can't be opened from a normal one: "access denied" also means it's there.
+    if err != ERROR_ALREADY_EXISTS && err != ERROR_ACCESS_DENIED {
+        return false;
+    }
+    let title = wide("Charon");
+    let w = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+    if !w.is_null() {
+        unsafe {
+            ShowWindow(w, SW_RESTORE);
+            SetForegroundWindow(w);
+        }
+    }
+    true
+}
+
+/// Marks this process as the open Charon for as long as it runs.
+pub fn claim_single_instance() {
+    let name = wide(INSTANCE_MUTEX);
+    // Never closed: Windows releases it when Charon exits.
+    let _ = unsafe { windows_sys::Win32::System::Threading::CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sees_a_claimed_instance() {
+        // Not claimed by this test process yet (unless a real Charon is open).
+        super::claim_single_instance();
+        assert!(super::focus_running_instance());
+    }
 }

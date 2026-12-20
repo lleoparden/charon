@@ -15,10 +15,22 @@ fn main() {
         cleanup::run_auto(&cleanup::auto_targets(all, charon_core::is_admin()), &cleanup::auto_log());
         return;
     }
+    let testing = std::env::var_os("CHARON_TEST_ROOT").is_some();
+    // Opening Charon twice shows the open window instead (checked before the admin prompt).
+    let after_update = std::env::args().any(|a| a == "--after-update");
+    if !testing && !after_update && charon_core::focus_running_instance() {
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        charon_core::selfupdate::clean_old(&exe); // the previous version, after an update
+    }
     // Moving Program Files needs admin. GPUI already embeds an "asInvoker" manifest,
     // so ask for elevation by relaunching; if the user declines, run with a warning.
     if !charon_core::is_admin() && std::env::var_os("CHARON_TEST_ROOT").is_none() && charon_core::relaunch_as_admin() {
         return;
+    }
+    if !testing {
+        charon_core::claim_single_instance();
     }
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(|cx| {
         gpui_kit::init(cx);
