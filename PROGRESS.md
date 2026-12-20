@@ -85,3 +85,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P36. Health top programs: Memory/CPU switch (GUI-tested). v0.11.0 released before it.
 - [x] P37. Largest files: tick several + 'Move N to Recycle Bin' (built; GUI batch path not clicked - picker automation failed; reuses tested recycle + forget_file).
 - [x] P38. Settings: 'Last run ... freed X' for the weekly cleanup (GUI-tested; test log removed).
+- [x] P39. Store apps: one-click 'Remove the N often-unused apps' (locked in test mode; real removal untested).

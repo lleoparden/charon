@@ -492,6 +492,10 @@ impl CharonApp {
                         "{} Store apps · {unused} that most people never use are listed first. Windows' own parts aren't shown, so they can't be removed by mistake.",
                         apps.len()
                     )))
+                    .when(unused > 0, |d| {
+                        let picks: Vec<StoreApp> = apps.iter().filter(|a| a.often_unused).cloned().collect();
+                        d.child(h_flex().child(Button::new("store-debloat").small().primary().icon(Icon::new(IconName::Trash)).label(format!("Remove the {unused} often-unused apps")).disabled(busy || testing).on_click(cx.listener(move |this, _, window, cx| this.confirm_debloat(picks.clone(), window, cx)))))
+                    })
                     .child(div().id("store-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)))
                     .into_any_element()
             }
@@ -581,5 +585,45 @@ impl CharonApp {
 impl CharonApp {
     pub(super) fn uninstaller_loaded(&self) -> bool {
         self.uninstaller.loaded
+    }
+}
+
+impl CharonApp {
+    fn confirm_debloat(&mut self, apps: Vec<StoreApp>, window: &mut Window, cx: &mut Context<Self>) {
+        let title: SharedString = format!("Remove {} Store apps?", apps.len()).into();
+        let desc: SharedString = format!(
+            "{}\n\nThey're removed for your Windows account. Any of them can be installed again from the Microsoft Store.",
+            apps.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
+        )
+        .into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, apps) = (entity.clone(), apps.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("Remove all").show_cancel(true).on_ok(move |_, _, cx| {
+                let apps = apps.clone();
+                let _ = entity.update(cx, |this, cx| {
+                    this.start_job(format!("Removing {} Store apps", apps.len()), "Couldn't remove them", cx, move |report, cancel| {
+                        let (mut ok, mut failed) = (0, Vec::new());
+                        for (i, app) in apps.iter().enumerate() {
+                            if cancel.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            report(i as f32 * 100. / apps.len() as f32, format!("Removing {}…", app.name), true);
+                            match appx::remove(app) {
+                                Ok(()) => ok += 1,
+                                Err(e) => failed.push(format!("{e:#}")),
+                            }
+                        }
+                        let mut body = format!("Removed {ok} apps.");
+                        if !failed.is_empty() {
+                            body.push_str(&format!("\n\n{}", failed.join("\n")));
+                        }
+                        Ok(Done { title: "Store apps removed".into(), body })
+                    });
+                    this.uninstaller.store_started = false;
+                });
+                true
+            })
+        });
     }
 }
