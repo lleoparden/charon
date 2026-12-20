@@ -55,7 +55,7 @@ fn matches(set: &RegSet, want: &Val) -> bool {
     match want {
         Val::Absent => matches!(now, Val::Absent | Val::NoKey),
         Val::NoKey => now == Val::NoKey,
-        Val::Str(_) => matches!(now, Val::Str(_)),
+        Val::Str(w) => set.key.open().and_then(|k| k.get_value::<String, _>(set.name).ok()).is_some_and(|v| v == *w),
         v => &now == v,
     }
 }
@@ -171,10 +171,32 @@ pub fn all() -> Vec<Tweak> {
             sets: vec![dw(r"Software\Microsoft\Windows\CurrentVersion\Privacy", "TailoredExperiencesWithDiagnosticDataEnabled", 0, 1)],
             needs_explorer_restart: false,
         },
+        Tweak { id: "game-mode", group: "Gaming", name: "Game Mode", about: "Windows gives games priority and pauses updates while you play.", sets: vec![dw(r"Software\Microsoft\GameBar", "AutoGameModeEnabled", 1, 0)], needs_explorer_restart: false },
+        Tweak {
+            id: "mouse-accel",
+            group: "Gaming",
+            name: "Turn off mouse acceleration",
+            about: "The pointer moves the same distance however fast you move the mouse (\"Enhance pointer precision\" off). Takes effect after signing out.",
+            sets: vec![
+                RegSet { key: hkcu(r"Control Panel\Mouse"), name: "MouseSpeed", on: Val::Str("0"), off: Val::Str("1") },
+                RegSet { key: hkcu(r"Control Panel\Mouse"), name: "MouseThreshold1", on: Val::Str("0"), off: Val::Str("6") },
+                RegSet { key: hkcu(r"Control Panel\Mouse"), name: "MouseThreshold2", on: Val::Str("0"), off: Val::Str("10") },
+            ],
+            needs_explorer_restart: false,
+        },
+        Tweak {
+            id: "sticky-keys",
+            group: "Gaming",
+            name: "No Sticky Keys pop-up",
+            about: "Pressing Shift five times no longer opens the Sticky Keys question.",
+            sets: vec![RegSet { key: hkcu(r"Control Panel\Accessibility\StickyKeys"), name: "Flags", on: Val::Str("506"), off: Val::Str("510") }],
+            needs_explorer_restart: false,
+        },
+        Tweak { id: "clock-seconds", group: "Taskbar", name: "Seconds on the clock", about: "The taskbar clock shows seconds.", sets: vec![dw(ADV, "ShowSecondsInSystemClock", 1, 0)], needs_explorer_restart: false },
     ]
 }
 
-/// Tweaks under a private test key, for CHARON_TEST_ROOT mode and tests.
+/// Tweaks under a private test key), for CHARON_TEST_ROOT mode and tests.
 pub fn test_tweaks(base: &str) -> Vec<Tweak> {
     vec![
         Tweak { id: "t1", group: "Test", name: "Test tweak A", about: "Writes a dummy value.", sets: vec![dw(base, "A", 1, 0)], needs_explorer_restart: false },
@@ -186,6 +208,7 @@ pub fn test_tweaks(base: &str) -> Vec<Tweak> {
             sets: vec![RegSet { key: hkcu(&format!(r"{base}\Made\Inner")), name: "", on: Val::Str(""), off: Val::NoKey }],
             needs_explorer_restart: true,
         },
+        Tweak { id: "t3", group: "Test", name: "Test tweak C", about: "Text value.", sets: vec![RegSet { key: hkcu(base), name: "C", on: Val::Str("0"), off: Val::Str("1") }], needs_explorer_restart: false },
     ]
 }
 
