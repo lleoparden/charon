@@ -305,7 +305,8 @@ impl CharonApp {
         };
         let tabs = h_flex().gap_1().child(tab_button("ut-programs", "Programs", UTab::Programs, cx)).child(tab_button("ut-store", "Store apps", UTab::Store, cx));
         if tab == UTab::Store {
-            return v_flex().flex_1().min_h_0().gap_3().child(tabs).child(self.store_view(cx)).into_any_element();
+            let search = div().w(px(320.)).child(Input::new(&self.uninstaller.search).prefix(Icon::new(IconName::Search).small()).cleanable(true));
+            return v_flex().flex_1().min_h_0().gap_3().child(tabs).child(search).child(self.store_view(cx)).into_any_element();
         }
         let q = self.uninstaller.query.to_lowercase();
         let mut apps: Vec<InstalledApp> =
@@ -469,6 +470,8 @@ impl CharonApp {
             None => v_flex().gap_2().child(Progress::new("store-load").loading(true)).child(div().text_sm().text_color(theme.muted_foreground).child("Listing Store apps…")).into_any_element(),
             Some(Err(e)) => div().text_sm().text_color(theme.danger).child(e).into_any_element(),
             Some(Ok(apps)) => {
+                let q = self.uninstaller.query.to_lowercase();
+                let apps: Vec<StoreApp> = apps.into_iter().filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q) || a.package.to_lowercase().contains(&q)).collect();
                 let unused = apps.iter().filter(|a| a.often_unused).count();
                 let rows: Vec<Div> = apps
                     .iter()
