@@ -33,6 +33,8 @@ pub(super) struct Analyzer {
     /// Folder shown in the treemap.
     focus: u32,
     tab: Tab,
+    /// A folder being moved to another drive from the tree; forgotten once it's a link.
+    pending_move: Option<(u32, PathBuf)>,
 }
 
 const TREEMAP_ITEMS: usize = 60;
@@ -162,6 +164,18 @@ impl CharonApp {
                 true
             })
         });
+    }
+
+    /// After a job: a folder moved from the tree no longer takes space on the scanned drive.
+    pub(super) fn after_analyzer_move(&mut self) {
+        if let Some((id, path)) = self.analyzer.pending_move.take() {
+            if is_link(&path) {
+                if let Some(scan) = self.analyzer.scan.as_mut() {
+                    Arc::make_mut(scan).forget_dir(id);
+                }
+                self.rebuild_visible();
+            }
+        }
     }
 
     fn pick_folder_and_scan(&mut self, cx: &mut Context<Self>) {
@@ -326,7 +340,7 @@ impl CharonApp {
                     .child(div().flex_1().min_w_0().truncate().text_sm().child(n.name.clone()))
                     .child(
                         div()
-                            .w(px(70.))
+                            .w(px(48.))
                             .h(px(6.))
                             .rounded_full()
                             .bg(theme.secondary)
@@ -334,6 +348,26 @@ impl CharonApp {
                     )
                     .child(div().w(px(38.)).text_xs().text_color(theme.muted_foreground).child(format!("{:.0}%", share * 100.)))
                     .child(div().w(px(72.)).text_sm().text_right().child(fmt_size(n.size)))
+                    .child({
+                        // Move to the drive picked on the Programs page, if it's another drive.
+                        let target = self.target.filter(|t| charon_core::drives::letter_of(&path) != Some(*t));
+                        let movable = n.parent.is_some() && target.is_some() && self.admin && scan::can_move(&path).is_ok() && n.size >= 50 * 1024 * 1024;
+                        let path = path.clone();
+                        div().w(px(22.)).when(movable, |d| {
+                            d.child(
+                                Button::new(SharedString::from(format!("mv-{id}")))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(Icon::new(IconName::ArrowLeftRight))
+                                    .tooltip(format!("Move to {}: (keeps working through a link)", target.unwrap_or('?')))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.analyzer.pending_move = Some((id, path.clone()));
+                                        this.offer_folder_move(path.clone(), window, cx)
+                                    })),
+                            )
+                        })
+                    })
                     .child({
                         let path = path.clone();
                         Button::new(SharedString::from(format!("open-{id}")))
@@ -426,7 +460,7 @@ impl CharonApp {
         let up = node.parent;
         let path = scan.path_of(focus);
         v_flex()
-            .w(relative(0.48))
+            .w(relative(0.40))
             .h_full()
             .gap_2()
             .child(

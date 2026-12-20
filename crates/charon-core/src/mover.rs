@@ -458,6 +458,28 @@ pub fn clean_leftovers(store: &Store) -> Vec<String> {
     notes
 }
 
+/// For a record whose link is gone but whose files are still at `dest`: puts the link back.
+pub fn repair_link(store: &Store, r: &MoveRecord) -> Result<()> {
+    no_journal(store)?;
+    if exists(&r.source) {
+        bail!("Something is already at {}. Charon won't replace it.", r.source.display());
+    }
+    if !is_real_dir(&r.dest) {
+        bail!("The files aren't at {} any more, so there's nothing to link to.", r.dest.display());
+    }
+    junction::create(&r.dest, &r.source).with_context(|| format!("Could not create the link at {}", r.source.display()))
+}
+
+/// Stops tracking a move. No files or links are touched.
+pub fn forget(store: &Store, r: &MoveRecord) -> Result<()> {
+    store.update(|s| s.moves.retain(|m| norm(&m.source) != norm(&r.source))).map(|_| ())
+}
+
+/// Whether a broken record can be fixed by recreating its link.
+pub fn link_fixable(r: &MoveRecord) -> bool {
+    !exists(&r.source) && is_real_dir(&r.dest)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Health {
     Ok,
@@ -728,6 +750,22 @@ mod tests {
         assert!(is_link_to(&e.source, &e.dest));
         assert!(!exists(&partial));
         assert_eq!(fs::read(e.source.join("data/a.txt")).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn fix_and_forget_broken_records() {
+        let e = env();
+        out(&e).unwrap();
+        let rec = e.store.load().unwrap().moves[0].clone();
+        fs::remove_dir(&e.source).unwrap(); // the link got deleted by hand
+        assert_eq!(health(&rec), Health::Broken);
+        assert!(link_fixable(&rec));
+        repair_link(&e.store, &rec).unwrap();
+        assert_eq!(health(&rec), Health::Ok);
+        assert!(repair_link(&e.store, &rec).is_err(), "never replaces something that's there");
+        forget(&e.store, &rec).unwrap();
+        assert!(e.store.load().unwrap().moves.is_empty());
+        assert!(is_link_to(&e.source, &e.dest), "forget touches no files");
     }
 
     #[test]

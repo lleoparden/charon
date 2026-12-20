@@ -44,7 +44,12 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P12 (GUI-tested; End task + Repair locked in test mode). Health extras: top processes (+End task w/ confirm), Copy PC specs, Repair tools (sfc, DISM RestoreHealth, flush DNS)
 - [x] P13 (Store removal itself untested: no dummy AppX). Uninstaller: sort by name/size/date; Store apps tab (Get-AppxPackage / Remove-AppxPackage, current user)
 - [x] P14. Settings: theme light/dark/system
-- [ ] P15+. Keep researching
+- [x] v0.3.0 released
+- [x] P15 (GUI-tested on C:\CharonTest\Models). Move ANY folder (picker on Programs page + "Move to other drive" in analyzer tree), guard scan::can_move. User's C: is mostly Users (ollama ~60 GB, docker 22 GB).
+- [x] P16. Programs list also includes %LOCALAPPDATA%\Programs (per-user installs)
+- [x] P17. Moved page: Fix link + Forget for broken records (GUI-tested)
+- [ ] P18. Maybe: move user folders (Documents/Downloads/...) via SHSetKnownFolderPath
+- [ ] P19+. Keep researching
 
 ## Notes / log
 - Rust updated 1.99 -> 1.100.1 (gpui-macros needs it).
@@ -54,3 +59,5 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
   in C:\CharonTest\EpicManifests) to E:\Charon\... and back via real clicks. Helpers in scratchpad: shot.ps1, click.ps1, make-fixtures.ps1.
 - Mica: Root + dialogs both paint tokens.background, so transparent bg would make dialogs see-through. Kept opaque.
 - Blocked "Microsoft" (Edge/WebView2) and "Microsoft Office"; driver vendors get a caution line in the confirm dialog.
+
+- LESSON: never Remove-Item -Recurse a test folder that may be a junction (PS 5.1). Check LinkType or use Charon's own Move back.

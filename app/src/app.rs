@@ -244,6 +244,7 @@ impl CharonApp {
         if let Some(job) = job {
             self.refresh();
             self.after_clean();
+            self.after_analyzer_move();
             if self.uninstaller_loaded() {
                 self.load_apps();
             }
@@ -328,7 +329,7 @@ impl CharonApp {
         }
         let size = self.size_of(&item.path).map(fmt_size).unwrap_or_else(|| "the files".into());
         let mut desc = format!(
-            "Charon will copy {size} to {}, check every file, then leave a link at the old place so {} keeps working.\n\nClose {} before you continue.",
+            "Charon will copy {size} to {}, check every file, then leave a link at the old place so {} keeps working.\n\nClose {} (and any program using it) before you continue.",
             dest.display(),
             item.name,
             item.name
@@ -617,6 +618,65 @@ impl CharonApp {
                     cx.notify();
                 })),
             )
+            .when(self.page == Page::Programs, |d| {
+                d.child(
+                    Button::new("move-folder")
+                        .small()
+                        .ghost()
+                        .icon(Icon::new(IconName::FolderOpen))
+                        .label("Move any folder…")
+                        .tooltip("Pick any big folder, for example a games or AI models folder, and move it the same safe way")
+                        .disabled(self.busy() || !self.admin)
+                        .on_click(cx.listener(|this, _, window, cx| this.pick_folder_to_move(window, cx))),
+                )
+            })
+    }
+
+    fn confirm_forget(&mut self, rec: MoveRecord, window: &mut Window, cx: &mut Context<Self>) {
+        let title: SharedString = format!("Forget {}?", rec.name).into();
+        let desc: SharedString = format!("Charon stops tracking it. No files or links are touched; anything still at {} stays there.", rec.dest.display()).into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, rec) = (entity.clone(), rec.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("Forget").show_cancel(true).on_ok(move |_, _, cx| {
+                let rec = rec.clone();
+                let _ = entity.update(cx, |this, cx| {
+                    let _ = mover::forget(&this.store, &rec);
+                    this.refresh();
+                    cx.notify();
+                });
+                true
+            })
+        });
+    }
+
+    fn pick_folder_to_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Move".into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(p))) = paths.await {
+                if let Some(p) = p.into_iter().next() {
+                    let _ = this.update_in(cx, |app, window, cx| app.offer_folder_move(p, window, cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Asks to move a folder the user picked (from the folder picker or the analyzer).
+    pub(crate) fn offer_folder_move(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(why) = scan::can_move(&path) {
+            alert(window, cx, "Charon won't move this folder", why);
+            return;
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+        self.measure_one(&path);
+        self.confirm_move(Item { name, path, kind: ItemKind::Program, pending_update: false }, window, cx);
+    }
+
+    /// Measures one folder's size for the confirm dialog (blocking, lenient).
+    fn measure_one(&mut self, path: &Path) {
+        let bytes = tree_stats_lossy(path).bytes;
+        self.shared.lock().unwrap().sizes.insert(path.to_path_buf(), Some(bytes));
     }
 
     fn row(&self, icon: IconName, title: String, subtitle: String, right: String, action: impl IntoElement, cx: &mut Context<Self>) -> Div {
@@ -720,7 +780,23 @@ impl CharonApp {
                         .on_click(cx.listener(move |this, _, window, cx| this.confirm_relocate(rec.clone(), window, cx)))
                 });
                 let icon = if r.kind == ItemKind::EpicGame { IconName::Gamepad2 } else { IconName::Package };
-                let actions = h_flex().gap_2().children(relocate).child(back);
+                let broken = health != Health::Ok;
+                let fix = (broken && mover::link_fixable(r)).then(|| {
+                    let rec = r.clone();
+                    Button::new(SharedString::from(format!("fix-{}", r.source.display()))).small().primary().label("Fix link").tooltip("Put the missing link back at the old place").on_click(cx.listener(move |this, _, window, cx| {
+                        match mover::repair_link(&this.store, &rec) {
+                            Ok(()) => alert(window, cx, "Fixed", format!("{} works from its old place again.", rec.name)),
+                            Err(e) => alert(window, cx, "Couldn't fix it", format!("{e:#}")),
+                        }
+                        this.refresh();
+                        cx.notify();
+                    }))
+                });
+                let forget = broken.then(|| {
+                    let rec = r.clone();
+                    Button::new(SharedString::from(format!("forget-{}", r.source.display()))).small().ghost().label("Forget").on_click(cx.listener(move |this, _, window, cx| this.confirm_forget(rec.clone(), window, cx)))
+                });
+                let actions = h_flex().gap_2().children(fix).children(forget).when(!broken, |d| d.children(relocate).child(back));
                 self.row(icon, r.name.clone(), format!("{}  →  {}", r.source.display(), r.dest.display()), status, actions, cx)
             })
             .collect();

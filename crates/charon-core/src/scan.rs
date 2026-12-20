@@ -9,16 +9,39 @@ pub struct Program {
     pub path: PathBuf,
 }
 
-/// `C:\Program Files` and `C:\Program Files (x86)` (whichever exist).
+/// `C:\Program Files`, `C:\Program Files (x86)` and the per-user
+/// `%LOCALAPPDATA%\Programs` (Discord, VS Code, ...), whichever exist.
 pub fn program_roots() -> Vec<PathBuf> {
-    let mut roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir())
-        .collect();
+    let mut roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        roots.push(PathBuf::from(local).join("Programs"));
+    }
+    roots.retain(|p| p.is_dir());
     roots.dedup();
     roots
+}
+
+/// Whether any folder the user picks may be moved: a real folder, not part of
+/// Windows, not a shared root (Program Files, AppData, your profile...), and not
+/// one of the user's standard folders (Windows has its own way to move those).
+pub fn can_move(path: &Path) -> Result<(), String> {
+    let real = fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink());
+    if !real {
+        return Err("That isn't a plain folder (it may already be a link).".into());
+    }
+    if !crate::analyzer::can_delete(path) {
+        return Err("That folder is part of Windows or holds many programs' data, so Charon won't move it.".into());
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+        const KNOWN: &[&str] = &["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "OneDrive", "AppData", "Favorites", "Links", "Saved Games", "Contacts", "Searches"];
+        if KNOWN.iter().any(|k| crate::fsutil::is_within(&home.join(k), path)) {
+            return Err("That's one of your standard folders. Move it with its Properties › Location tab in Explorer instead.".into());
+        }
+    }
+    if path.components().any(|c| c.as_os_str().eq_ignore_ascii_case("WindowsApps")) {
+        return Err("Store apps are moved in Settings › Apps.".into());
+    }
+    Ok(())
 }
 
 /// Windows' own folders and shared runtimes that must never move.
@@ -104,6 +127,21 @@ mod tests {
         assert!(needs_caution("Oracle VM VirtualBox"));
         assert!(!needs_caution("Mozilla Firefox"));
         assert!(!needs_caution("Shpitzer")); // "hp" only as a whole word
+    }
+
+    #[test]
+    fn any_folder_rules() {
+        let home = PathBuf::from(std::env::var("USERPROFILE").unwrap());
+        let t = tempfile::tempdir_in(&home).unwrap(); // e.g. C:\Users\me\.tmpXYZ, like .ollama
+        assert!(can_move(t.path()).is_ok());
+        for bad in [home.clone(), home.join("Downloads"), home.join("Documents").join("x"), PathBuf::from(r"C:\Windows"), PathBuf::from(r"C:\Program Files"), PathBuf::from(r"C:\"), PathBuf::from(std::env::var("LOCALAPPDATA").unwrap())] {
+            assert!(can_move(&bad).is_err(), "{}", bad.display());
+        }
+        let link = home.join(format!("charon-link-test-{}", std::process::id()));
+        junction::create(t.path(), &link).unwrap();
+        assert!(can_move(&link).is_err(), "links are not moved again");
+        fs::remove_dir(&link).unwrap();
+        assert!(program_roots().iter().all(|r| r.is_dir()));
     }
 
     #[test]
