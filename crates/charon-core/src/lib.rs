@@ -2,6 +2,7 @@
 //! junction, and moves them back. No UI code lives here.
 
 pub mod analyzer;
+pub mod appx;
 pub mod busy;
 pub mod cleanup;
 pub mod drives;

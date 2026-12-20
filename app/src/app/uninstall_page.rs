@@ -1,6 +1,7 @@
 //! Uninstaller page: installed apps, run their uninstaller, review and remove leftovers.
 
 use super::*;
+use charon_core::appx::{self, StoreApp};
 use charon_core::uninstall::{self, InstalledApp, Leftover, LeftoverKind, Roots};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -21,6 +22,24 @@ pub(super) struct Uninstaller {
     /// A worker thread drops its finished review here; the ticker picks it up.
     incoming: Arc<Mutex<Option<Review>>>,
     _sub: Subscription,
+    tab: UTab,
+    sort: Sort,
+    /// Store apps; None while PowerShell lists them.
+    store: Arc<Mutex<Option<Result<Vec<StoreApp>, String>>>>,
+    store_started: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum UTab {
+    Programs,
+    Store,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sort {
+    Name,
+    Size,
+    Newest,
 }
 
 impl Uninstaller {
@@ -32,7 +51,19 @@ impl Uninstaller {
                 cx.notify();
             }
         });
-        Self { apps: Vec::new(), loaded: false, search, query: String::new(), review: None, incoming: Default::default(), _sub: sub }
+        Self {
+            apps: Vec::new(),
+            loaded: false,
+            search,
+            query: String::new(),
+            review: None,
+            incoming: Default::default(),
+            _sub: sub,
+            tab: UTab::Programs,
+            sort: Sort::Name,
+            store: Default::default(),
+            store_started: false,
+        }
     }
 }
 
@@ -190,9 +221,43 @@ impl CharonApp {
         let theme = cx.theme().clone();
         let busy = self.busy();
         let needs_admin = !self.admin;
+        let tab = self.uninstaller.tab;
+        let tab_button = |id: &'static str, label: &'static str, t: UTab, cx: &mut Context<Self>| {
+            let b = Button::new(id).small().label(label);
+            let b = if tab == t { b.primary() } else { b.ghost() };
+            b.on_click(cx.listener(move |this, _, _, cx| {
+                this.uninstaller.tab = t;
+                cx.notify();
+            }))
+        };
+        let tabs = h_flex().gap_1().child(tab_button("ut-programs", "Programs", UTab::Programs, cx)).child(tab_button("ut-store", "Store apps", UTab::Store, cx));
+        if tab == UTab::Store {
+            return v_flex().flex_1().min_h_0().gap_3().child(tabs).child(self.store_view(cx)).into_any_element();
+        }
         let q = self.uninstaller.query.to_lowercase();
-        let apps: Vec<InstalledApp> =
+        let mut apps: Vec<InstalledApp> =
             self.uninstaller.apps.iter().filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q) || a.publisher.to_lowercase().contains(&q)).cloned().collect();
+        match self.uninstaller.sort {
+            Sort::Name => {}
+            Sort::Size => apps.sort_by(|a, b| b.size.cmp(&a.size)),
+            Sort::Newest => apps.sort_by(|a, b| b.install_date.cmp(&a.install_date)),
+        }
+        let sort = self.uninstaller.sort;
+        let sort_button = |id: &'static str, label: &'static str, s: Sort, cx: &mut Context<Self>| {
+            let b = Button::new(id).xsmall().label(label);
+            let b = if sort == s { b.outline().selected(true) } else { b.ghost() };
+            b.on_click(cx.listener(move |this, _, _, cx| {
+                this.uninstaller.sort = s;
+                cx.notify();
+            }))
+        };
+        let sorts = h_flex()
+            .gap_1()
+            .items_center()
+            .child(div().text_xs().text_color(theme.muted_foreground).child("Sort"))
+            .child(sort_button("us-name", "Name", Sort::Name, cx))
+            .child(sort_button("us-size", "Size", Sort::Size, cx))
+            .child(sort_button("us-new", "Newest", Sort::Newest, cx));
         let count = apps.len();
         let rows: Vec<Div> = apps
             .into_iter()
@@ -237,15 +302,90 @@ impl CharonApp {
             .flex_1()
             .min_h_0()
             .gap_3()
+            .child(tabs)
             .child(
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(div().w(px(360.)).child(Input::new(&self.uninstaller.search).prefix(Icon::new(IconName::Search).small()).cleanable(true)))
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(format!("{count} apps"))),
+                    .child(div().w(px(320.)).child(Input::new(&self.uninstaller.search).prefix(Icon::new(IconName::Search).small()).cleanable(true)))
+                    .child(div().text_sm().text_color(theme.muted_foreground).child(format!("{count} apps")))
+                    .child(div().flex_1())
+                    .child(sorts),
             )
             .child(div().id("app-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)))
             .into_any_element()
+    }
+
+    fn load_store(&mut self) {
+        self.uninstaller.store_started = true;
+        *self.uninstaller.store.lock().unwrap() = None;
+        let (slot, shared) = (self.uninstaller.store.clone(), self.shared.clone());
+        std::thread::spawn(move || {
+            *slot.lock().unwrap() = Some(appx::list().map_err(|e| format!("{e:#}")));
+            shared.lock().unwrap().dirty = true;
+        });
+    }
+
+    fn confirm_remove_store(&mut self, app: StoreApp, window: &mut Window, cx: &mut Context<Self>) {
+        let title: SharedString = format!("Remove {}?", app.name).into();
+        let desc: SharedString = "It's removed for your Windows account. You can install it again from the Microsoft Store any time.".into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, app) = (entity.clone(), app.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("Remove").show_cancel(true).on_ok(move |_, _, cx| {
+                let app = app.clone();
+                let _ = entity.update(cx, |this, cx| {
+                    this.start_job(format!("Removing {}", app.name), "Couldn't remove it", cx, move |report, _| {
+                        report(-1., "Windows is removing the app…".into(), false);
+                        appx::remove(&app)?;
+                        Ok(Done { title: "Removed".into(), body: format!("{} is gone. Get it back from the Microsoft Store if you need it.", app.name) })
+                    });
+                    this.uninstaller.store_started = false; // list again afterwards
+                });
+                true
+            })
+        });
+    }
+
+    fn store_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if !self.uninstaller.store_started && !self.busy() {
+            self.load_store();
+        }
+        let theme = cx.theme().clone();
+        let busy = self.busy();
+        let testing = test_root().is_some();
+        let state = self.uninstaller.store.lock().unwrap().clone();
+        match state {
+            None => v_flex().gap_2().child(Progress::new("store-load").loading(true)).child(div().text_sm().text_color(theme.muted_foreground).child("Listing Store apps…")).into_any_element(),
+            Some(Err(e)) => div().text_sm().text_color(theme.danger).child(e).into_any_element(),
+            Some(Ok(apps)) => {
+                let unused = apps.iter().filter(|a| a.often_unused).count();
+                let rows: Vec<Div> = apps
+                    .iter()
+                    .map(|a| {
+                        let app = a.clone();
+                        let button = Button::new(SharedString::from(format!("sa-{}", a.package)))
+                            .small()
+                            .outline()
+                            .label("Remove")
+                            .disabled(busy || testing)
+                            .on_click(cx.listener(move |this, _, window, cx| this.confirm_remove_store(app.clone(), window, cx)));
+                        let sub = if a.often_unused { format!("Often unused  ·  {}  ·  v{}", a.package, a.version) } else { format!("{}  ·  v{}", a.package, a.version) };
+                        self.row(if a.often_unused { IconName::Ghost } else { IconName::LayoutGrid }, a.name.clone(), sub, String::new(), button, cx)
+                    })
+                    .collect();
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_3()
+                    .child(div().text_sm().text_color(theme.muted_foreground).child(format!(
+                        "{} Store apps · {unused} that most people never use are listed first. Windows' own parts aren't shown, so they can't be removed by mistake.",
+                        apps.len()
+                    )))
+                    .child(div().id("store-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)))
+                    .into_any_element()
+            }
+        }
     }
 
     fn review_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
