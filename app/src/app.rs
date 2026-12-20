@@ -58,7 +58,7 @@ pub(crate) struct Done {
     pub body: String,
 }
 
-/// Progress callback for jobs: percent (0-100), status text, whether Cancel still works.
+/// Progress callback for jobs: percent (0-100, or below 0 for "working, no estimate"), status text, whether Cancel still works.
 pub(crate) type Report<'a> = &'a mut dyn FnMut(f32, String, bool);
 
 struct Job {
@@ -723,7 +723,7 @@ impl CharonApp {
                         .child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).child(title))
                         .child(Button::new("cancel-job").small().ghost().label("Cancel").disabled(!can_cancel).on_click(move |_, _, _| cancel.store(true, Ordering::Relaxed))),
                 )
-                .child(Progress::new("job-progress").value(pct))
+                .child(if pct < 0. { Progress::new("job-progress").loading(true) } else { Progress::new("job-progress").value(pct) })
                 .child(div().text_xs().text_color(theme.muted_foreground).child(text)),
         )
     }

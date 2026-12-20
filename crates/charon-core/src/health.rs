@@ -2,8 +2,29 @@
 //! and a short list of findings. Read-only.
 
 use serde::Deserialize;
-use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
+use std::collections::HashMap;
+use sysinfo::{CpuRefreshKind, MemoryRefreshKind, Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 use wmi::WMIConnection;
+
+/// All processes of one program (Chrome runs dozens), added up.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ProcGroup {
+    pub name: String,
+    pub memory: u64,
+    /// Share of the whole processor, 0-100.
+    pub cpu: f32,
+    pub pids: Vec<u32>,
+    /// Windows needs it to run: no End task.
+    pub protected: bool,
+}
+
+fn is_protected(name: &str) -> bool {
+    const P: &[&str] = &[
+        "system", "idle", "registry", "secure system", "memory compression", "memcompression", "csrss.exe", "wininit.exe", "winlogon.exe", "smss.exe", "services.exe", "lsass.exe",
+        "lsaiso.exe", "svchost.exe", "fontdrvhost.exe", "dwm.exe", "sihost.exe", "ctfmon.exe", "charon.exe", "audiodg.exe", "spoolsv.exe", "msmpeng.exe",
+    ];
+    P.contains(&name.to_lowercase().as_str())
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
@@ -19,6 +40,8 @@ pub struct Snapshot {
     pub os: String,
     pub host: String,
     pub uptime_secs: u64,
+    /// Programs using the most memory, biggest first.
+    pub top: Vec<ProcGroup>,
 }
 
 /// Keeps the sysinfo state so CPU usage can be measured between samples.
@@ -41,8 +64,22 @@ impl Monitor {
     pub fn sample(&mut self) -> Snapshot {
         self.sys.refresh_cpu_all();
         self.sys.refresh_memory();
+        self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_memory().with_cpu());
+        let threads = self.sys.cpus().len().max(1) as f32;
+        let mut groups: HashMap<String, ProcGroup> = HashMap::new();
+        for (pid, p) in self.sys.processes() {
+            let name = p.name().to_string_lossy().into_owned();
+            let g = groups.entry(name.to_lowercase()).or_insert_with(|| ProcGroup { protected: is_protected(&name), name: name.clone(), ..Default::default() });
+            g.memory += p.memory();
+            g.cpu += p.cpu_usage() / threads;
+            g.pids.push(pid.as_u32());
+        }
+        let mut top: Vec<ProcGroup> = groups.into_values().collect();
+        top.sort_by(|a, b| b.memory.cmp(&a.memory));
+        top.truncate(8);
         let cpus = self.sys.cpus();
         Snapshot {
+            top,
             cpu_name: cpus.first().map(|c| c.brand().trim().to_string()).unwrap_or_default(),
             cores: System::physical_core_count().unwrap_or(cpus.len()),
             threads: cpus.len(),
@@ -56,6 +93,30 @@ impl Monitor {
             uptime_secs: System::uptime(),
         }
     }
+
+    /// Ends every process of a group (like Task Manager's End task). Returns how many ended.
+    pub fn end(&self, g: &ProcGroup) -> usize {
+        if g.protected || is_protected(&g.name) {
+            return 0;
+        }
+        g.pids.iter().filter_map(|p| self.sys.process(Pid::from_u32(*p))).filter(|p| p.kill()).count()
+    }
+}
+
+/// A plain-text summary of this PC, for support requests and forums.
+pub fn specs_text(s: &Snapshot, disks: &[DiskHealth], gpus: &[Gpu], drives: &[crate::drives::Drive]) -> String {
+    let gb = |b: u64| format!("{:.1} GB", b as f64 / 1073741824.0);
+    let mut t = format!("{}\nPC name: {}\nProcessor: {} ({} cores, {} threads)\nMemory: {}\n", s.os, s.host, s.cpu_name, s.cores, s.threads, gb(s.mem_total));
+    for g in gpus {
+        t.push_str(&format!("Graphics: {} (driver {})\n", g.name, g.driver));
+    }
+    for d in disks {
+        t.push_str(&format!("Disk: {} - {} {} {} - {}\n", d.name, d.media, d.bus, gb(d.size), d.health));
+    }
+    for d in drives {
+        t.push_str(&format!("Drive {}: {} free of {}\n", d.letter, gb(d.free), gb(d.total)));
+    }
+    t
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,6 +329,10 @@ mod tests {
         let s = m.sample();
         assert!(s.threads > 0 && s.mem_total > 0 && s.mem_used <= s.mem_total);
         assert!((0.0..=100.0).contains(&s.cpu_usage));
+        assert!(!s.top.is_empty() && s.top.windows(2).all(|w| w[0].memory >= w[1].memory));
+        let fake = ProcGroup { name: "svchost.exe".into(), pids: vec![u32::MAX], ..Default::default() };
+        assert_eq!(m.end(&fake), 0, "Windows processes are never ended");
+        assert!(specs_text(&s, &[], &[], &[]).contains(&s.cpu_name));
     }
 
     #[test]

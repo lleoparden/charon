@@ -214,6 +214,36 @@ impl CharonApp {
             c
         });
 
+        let mut top = self.card("Programs using the most memory", cx);
+        for (i, g) in s.top.iter().enumerate() {
+            let group = g.clone();
+            top = top.child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().truncate().text_sm().child(if g.pids.len() > 1 { format!("{} ({} processes)", g.name, g.pids.len()) } else { g.name.clone() }))
+                    .child(div().w(px(70.)).text_xs().text_right().text_color(theme.muted_foreground).child(format!("{:.0}% CPU", g.cpu)))
+                    .child(div().w(px(80.)).text_sm().text_right().child(fmt_size(g.memory)))
+                    .child(div().w(px(84.)).flex().justify_end().when(!g.protected, |d| {
+                        d.child(Button::new(SharedString::from(format!("end-{i}-{}", g.name))).xsmall().ghost().label("End task").on_click(cx.listener(move |this, _, window, cx| this.confirm_end(group.clone(), window, cx))))
+                    })),
+            );
+        }
+
+        let specs = health::specs_text(&s, &disks, &gpus, &drives);
+        let mut repair = self.card("Repair Windows", cx);
+        for t in charon_core::repair::tools() {
+            let locked = (t.admin && !self.admin) || test_root().is_some();
+            let tool = t.clone();
+            repair = repair.child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(v_flex().flex_1().min_w_0().child(div().text_sm().child(t.name)).child(small(format!("{} Takes {}.", t.about, t.takes))))
+                    .child(Button::new(SharedString::from(format!("repair-{}", t.id))).small().outline().label(if t.admin && !self.admin { "Needs admin" } else { "Run" }).disabled(locked || self.busy()).on_click(cx.listener(move |this, _, window, cx| this.confirm_repair(tool.clone(), window, cx)))),
+            );
+        }
+
         div()
             .id("health")
             .flex_1()
@@ -225,9 +255,53 @@ impl CharonApp {
                     .pb_4()
                     .child(h_flex().gap_3().child(cpu).child(mem).child(sys))
                     .child(check)
+                    .child(top)
                     .child(disk_card)
-                    .child(h_flex().gap_3().child(gfx).children(power)),
+                    .child(h_flex().gap_3().child(gfx).children(power))
+                    .child(repair)
+                    .child(h_flex().child(Button::new("copy-specs").small().outline().icon(Icon::new(IconName::Copy)).label("Copy PC specs").tooltip("Copies a summary of this PC, handy for support requests").on_click(cx.listener(move |_, _, window, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(specs.clone()));
+                        alert(window, cx, "Copied", "Your PC's specs are on the clipboard. Paste them anywhere with Ctrl+V.");
+                    })))),
             )
             .into_any_element()
+    }
+
+    fn confirm_end(&mut self, g: health::ProcGroup, window: &mut Window, cx: &mut Context<Self>) {
+        let title: SharedString = format!("End {}?", g.name).into();
+        let desc: SharedString = "The program closes right away. Anything you haven't saved in it is lost.".into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, g) = (entity.clone(), g.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("End task").show_cancel(true).on_ok(move |_, _, cx| {
+                let g = g.clone();
+                let _ = entity.update(cx, |this, cx| {
+                    this.health.monitor.end(&g);
+                    this.health.last = None; // refresh the list now
+                    cx.notify();
+                });
+                true
+            })
+        });
+    }
+
+    fn confirm_repair(&mut self, t: charon_core::repair::Tool, window: &mut Window, cx: &mut Context<Self>) {
+        let title: SharedString = format!("{}?", t.name).into();
+        let desc: SharedString = format!("{}\n\nThis takes {}. You can keep using your PC meanwhile.", t.about, t.takes).into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, t) = (entity.clone(), t.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("Run").show_cancel(true).on_ok(move |_, _, cx| {
+                let t = t.clone();
+                let _ = entity.update(cx, |this, cx| {
+                    this.start_job(t.name.to_string(), "Repair didn't finish", cx, move |report, _| {
+                        report(-1., format!("Running… this takes {}", t.takes), false);
+                        let (ok, text) = charon_core::repair::run(&t)?;
+                        Ok(Done { title: if ok { format!("{}: done", t.name) } else { format!("{}: finished with problems", t.name) }, body: if text.is_empty() { "Done.".into() } else { text } })
+                    })
+                });
+                true
+            })
+        });
     }
 }

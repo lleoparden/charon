@@ -11,6 +11,7 @@ pub mod fsutil;
 pub mod health;
 pub mod mover;
 pub mod scan;
+pub mod repair;
 pub mod startup;
 pub mod store;
 pub mod tweaks;

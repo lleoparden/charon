@@ -92,7 +92,7 @@ impl CharonApp {
         let incoming = self.uninstaller.incoming.clone();
         let title = format!("Uninstalling {}", app.name);
         self.start_job(title, "Couldn't uninstall it", cx, move |report, cancel| {
-            report(0., "Waiting for the uninstaller…".into(), true);
+            report(-1., "Waiting for the uninstaller…".into(), true);
             let mut child = uninstall::run_uninstaller(&app)?;
             // Many uninstallers relaunch themselves and exit at once, so also wait
             // (up to 30 minutes) for the program's entry to disappear.
@@ -107,7 +107,7 @@ impl CharonApp {
                 }
                 std::thread::sleep(Duration::from_millis(500));
                 let text = if exited { "Waiting for the uninstaller to finish… (press Cancel if you closed it)" } else { "Waiting for the uninstaller…" };
-                report(0., text.into(), true);
+                report(-1., text.into(), true);
             }
             report(100., "Looking for leftovers…".into(), false);
             let review = scan_review(app.clone(), true);
