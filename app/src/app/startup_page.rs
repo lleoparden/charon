@@ -45,6 +45,7 @@ impl CharonApp {
     }
 
     fn tasks_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let q = self.file_query.lock().unwrap().clone();
         let theme = cx.theme().clone();
         let state = self.startup.tasks.lock().unwrap().clone();
         let body: Vec<AnyElement> = match state {
@@ -53,6 +54,7 @@ impl CharonApp {
             Some(Ok(tasks)) if tasks.is_empty() => vec![div().text_xs().text_color(theme.muted_foreground).child("None.").into_any_element()],
             Some(Ok(tasks)) => tasks
                 .into_iter()
+                .filter(|t| q.is_empty() || t.name.to_lowercase().contains(&q) || t.command.to_lowercase().contains(&q))
                 .enumerate()
                 .map(|(i, t)| {
                     let task = t.clone();
@@ -101,11 +103,13 @@ impl CharonApp {
         }
         let theme = cx.theme().clone();
         let tasks = self.tasks_section(cx);
+        let q = self.file_query.lock().unwrap().clone();
         let on = self.startup.items.iter().filter(|i| i.enabled).count();
         let rows: Vec<AnyElement> = self
             .startup
             .items
             .iter()
+            .filter(|it| q.is_empty() || it.name.to_lowercase().contains(&q) || it.command.to_lowercase().contains(&q))
             .enumerate()
             .map(|(i, it)| {
                 let locked = it.machine_wide && !self.admin;
@@ -157,6 +161,7 @@ impl CharonApp {
                     }))),
             )
             .children(self.startup.error.clone().map(|e| div().text_sm().text_color(theme.danger).child(e)))
+            .child(div().w(px(320.)).child(gpui_kit::component::input::Input::new(&self.file_filter).prefix(Icon::new(IconName::Search).small()).cleanable(true)))
             .child(
                 div().id("startup-list").flex_1().min_h_0().overflow_y_scroll().child(
                     v_flex()
