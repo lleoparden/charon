@@ -64,11 +64,17 @@ pub fn list() -> Result<Vec<Update>> {
 
 /// Updates one app silently. The user agreed to the apps' license terms in Charon's dialog.
 pub fn update(id: &str) -> Result<()> {
+    winget(&["upgrade", "--id", id, "--exact", "--silent"], id)
+}
+
+/// Runs a winget command for one package, quietly, and returns its last line as the error.
+pub(crate) fn winget(args: &[&str], id: &str) -> Result<()> {
     if id.is_empty() || id.contains(' ') || id.starts_with('-') {
         bail!("Not a package id: {id}");
     }
     let out = Command::new("winget")
-        .args(["upgrade", "--id", id, "--exact", "--silent", "--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity"])
+        .args(args)
+        .args(["--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity"])
         .creation_flags(NO_WINDOW)
         .output()
         .context("Could not run winget")?;

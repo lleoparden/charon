@@ -88,3 +88,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P39. Store apps: one-click 'Remove the N often-unused apps' (locked in test mode; real removal untested).
 - [x] P40. Tweaks: 'Turn all off' (GUI-tested on test tweaks).
 - [x] P41. File type click -> Largest files filter; Store apps search; Cleanup 'Show folders' per category (all GUI-tested).
+- [x] P42. Install apps page: 45 winget apps in groups, 6 ready-made sets (Essentials/Developer/Designer/Gamer/Student/Office worker), already-installed detection; Settings moved under System. GUI-tested in test mode; real install not run.

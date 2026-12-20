@@ -27,6 +27,7 @@ mod startup_page;
 mod updates_page;
 mod tweaks_page;
 mod dupes_page;
+mod install_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -39,6 +40,7 @@ enum Page {
     Health,
     Startup,
     Updates,
+    Install,
     Tweaks,
     Dupes,
     About,
@@ -125,6 +127,7 @@ pub struct CharonApp {
     health: health_page::Health,
     startup: startup_page::Startup,
     updates: updates_page::Updates,
+    installer: install_page::Installer,
     tweaks: tweaks_page::Tweaks,
     dupes: dupes_page::Dupes,
     _ticker: Task<()>,
@@ -248,6 +251,7 @@ impl CharonApp {
             health: Default::default(),
             startup: Default::default(),
             updates: Default::default(),
+            installer: Default::default(),
             tweaks: Default::default(),
             dupes: Default::default(),
             _ticker: ticker,
@@ -570,12 +574,13 @@ impl CharonApp {
                 self.nav_item("Uninstaller", IconName::PackageX, Page::Uninstaller, cx),
                 self.nav_item("Startup", IconName::Rocket, Page::Startup, cx),
                 self.nav_item("Updates", IconName::CircleArrowUp, Page::Updates, cx),
+                self.nav_item("Install apps", IconName::Download, Page::Install, cx),
             ])))
             .child(SidebarGroup::new("System").child(SidebarMenu::new().children([
                 self.nav_item("PC Health", IconName::Activity, Page::Health, cx),
                 self.nav_item("Tweaks", IconName::SlidersHorizontal, Page::Tweaks, cx),
+                self.nav_item("Settings", IconName::Settings, Page::About, cx),
             ])))
-            .child(SidebarGroup::new("Charon").child(SidebarMenu::new().child(self.nav_item("Settings", IconName::Settings, Page::About, cx))))
             .footer(SidebarFooter::new().when_some(system, |this, c| {
                 let used = c.total.saturating_sub(c.free);
                 this.child(
@@ -953,6 +958,7 @@ impl Render for CharonApp {
             Page::Health => ("PC Health", "How your PC is doing: processor, memory, disks, graphics and battery, with tips."),
             Page::Startup => ("Startup", "Programs that start with Windows. Fewer of them means a faster start and more free memory."),
             Page::Updates => ("Updates", "Apps with newer versions, found by winget. Update one, or all at once."),
+            Page::Install => ("Install apps", "Set up a new PC in one go: pick a ready-made set or the apps you want."),
             Page::Tweaks => ("Tweaks", "Small Windows settings that make it calmer and quicker. Each one can be switched back."),
             Page::Dupes => ("Duplicates", "Identical files in more than one place. Keep one copy, send the rest to the Recycle Bin."),
             Page::About => ("Settings", "How Charon looks, how it keeps your files safe, and where it keeps its records."),
@@ -967,6 +973,7 @@ impl Render for CharonApp {
             Page::Health => self.health_page(cx),
             Page::Startup => self.startup_page(cx),
             Page::Updates => self.updates_page(cx),
+            Page::Install => self.install_page(cx),
             Page::Tweaks => self.tweaks_page(cx),
             Page::Dupes => self.dupes_page(cx),
             Page::About => self.about(cx).into_any_element(),

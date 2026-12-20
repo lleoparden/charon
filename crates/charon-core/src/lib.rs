@@ -10,6 +10,7 @@ pub mod dupes;
 pub mod epic;
 pub mod fsutil;
 pub mod health;
+pub mod install;
 pub mod mover;
 pub mod scan;
 pub mod repair;
