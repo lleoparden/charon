@@ -196,6 +196,21 @@ pub fn targets() -> Vec<Target> {
             false,
         ),
         t(
+            "launchers",
+            "Game launcher caches",
+            "Web caches of the Epic, Battle.net and Ubisoft launchers (their store pages). Your games and settings are not touched. Close the launchers first.",
+            {
+                // Epic names its cache webcache, webcache_4147, webcache_4430, ...
+                let epic = local.join(r"EpicGamesLauncher\Saved");
+                let mut v: Vec<PathBuf> = fs::read_dir(&epic).map(|rd| rd.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("webcache")).map(|e| e.path()).collect()).unwrap_or_default();
+                v.extend([local.join(r"Battle.net\Cache"), local.join(r"Battle.net\BrowserCaches"), local.join(r"Ubisoft Game Launcher\cache\http"), local.join(r"Ubisoft Game Launcher\cache\http2")]);
+                v
+            },
+            Duration::ZERO,
+            false,
+            false,
+        ),
+        t(
             "driver-installers",
             "Driver installer leftovers",
             "Files AMD and NVIDIA driver installers unpacked and left behind. Your installed drivers keep working.",
