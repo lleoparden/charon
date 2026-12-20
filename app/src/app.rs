@@ -30,6 +30,7 @@ mod dupes_page;
 mod install_page;
 mod selfupdate_page;
 mod hash_page;
+mod ctxmenu_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -46,6 +47,7 @@ enum Page {
     Tweaks,
     Dupes,
     Hash,
+    CtxMenu,
     About,
 }
 
@@ -156,6 +158,7 @@ pub struct CharonApp {
     installer: install_page::Installer,
     selfupdate: selfupdate_page::SelfUpdate,
     hasher: hash_page::Hasher,
+    ctxmenu: ctxmenu_page::CtxMenu,
     /// Window place last written to window.txt.
     saved_bounds: String,
     tweaks: tweaks_page::Tweaks,
@@ -288,6 +291,7 @@ impl CharonApp {
             installer: install_page::Installer::new(window, cx),
             selfupdate: Default::default(),
             hasher: hash_page::Hasher::new(window, cx),
+            ctxmenu: Default::default(),
             saved_bounds: String::new(),
             tweaks: Default::default(),
             dupes: Default::default(),
@@ -673,6 +677,7 @@ impl CharonApp {
             .child(SidebarGroup::new("System").child(SidebarMenu::new().children([
                 self.nav_item("PC Health", IconName::Activity, Page::Health, cx),
                 self.nav_item("Tweaks", IconName::SlidersHorizontal, Page::Tweaks, cx),
+                self.nav_item("Right-click menu", IconName::SquareMousePointer, Page::CtxMenu, cx),
                 self.nav_item("Settings", IconName::Settings, Page::About, cx),
             ])))
             .footer(SidebarFooter::new().when_some(system, |this, c| {
@@ -1116,6 +1121,7 @@ impl Render for CharonApp {
             Page::Updates => ("Updates", "Apps with newer versions, found by winget. Update one, or all at once."),
             Page::Install => ("Install apps", "Set up a new PC in one go: pick a ready-made set or the apps you want."),
             Page::Tweaks => ("Tweaks", "Small Windows settings that make it calmer and quicker. Each one can be switched back."),
+            Page::CtxMenu => ("Right-click menu", "What programs added to Explorer's right-click menu. Hide what you never use."),
             Page::Hash => ("File hash", "Check that a file is exactly the one its publisher released."),
             Page::Dupes => ("Duplicates", "Identical files in more than one place. Keep one copy, send the rest to the Recycle Bin."),
             Page::About => ("Settings", "How Charon looks, how it keeps your files safe, and where it keeps its records."),
@@ -1133,6 +1139,7 @@ impl Render for CharonApp {
             Page::Install => self.install_page(cx),
             Page::Tweaks => self.tweaks_page(cx),
             Page::Hash => self.hash_page(cx),
+            Page::CtxMenu => self.ctxmenu_page(cx),
             Page::Dupes => self.dupes_page(cx),
             Page::About => self.about(cx).into_any_element(),
         };
@@ -1261,6 +1268,7 @@ fn start_page() -> Page {
         "tweaks" => Page::Tweaks,
         "dupes" => Page::Dupes,
         "hash" => Page::Hash,
+        "ctxmenu" => Page::CtxMenu,
         "settings" => Page::About,
         _ => Page::Programs,
     }

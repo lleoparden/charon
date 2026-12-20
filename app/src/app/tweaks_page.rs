@@ -38,7 +38,7 @@ impl CharonApp {
         cx.notify();
     }
 
-    fn confirm_restart_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn confirm_restart_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.open_alert_dialog(cx, |a, _, _| {
             a.title("Restart Explorer?").description("The taskbar and desktop disappear for a moment, and open File Explorer windows close. Your programs keep running.").ok_text("Restart").show_cancel(true).on_ok(|_, _, _| {
                 let _ = tweaks::restart_explorer();

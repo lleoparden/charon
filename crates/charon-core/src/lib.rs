@@ -5,6 +5,7 @@ pub mod analyzer;
 pub mod appx;
 pub mod busy;
 pub mod cleanup;
+pub mod ctxmenu;
 pub mod drives;
 pub mod dupes;
 pub mod epic;
