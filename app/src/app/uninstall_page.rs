@@ -29,6 +29,8 @@ pub(super) struct Uninstaller {
     store_started: bool,
     /// Programs ticked for a batch uninstall (by registry key).
     selected: std::collections::HashSet<String>,
+    /// Install-folder sizes measured for programs that don't report one (by registry key).
+    measured: Arc<Mutex<HashMap<String, u64>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -66,6 +68,7 @@ impl Uninstaller {
             store: Default::default(),
             store_started: false,
             selected: Default::default(),
+            measured: Default::default(),
         }
     }
 }
@@ -91,6 +94,21 @@ impl CharonApp {
     pub(super) fn load_apps(&mut self) {
         self.uninstaller.apps = installed();
         self.uninstaller.loaded = true;
+        // Many programs don't report a size: measure their install folder instead.
+        let todo: Vec<(String, PathBuf)> = {
+            let m = self.uninstaller.measured.lock().unwrap();
+            self.uninstaller.apps.iter().filter(|a| a.size == 0 && !m.contains_key(&a.key.display())).filter_map(|a| a.location.clone().filter(|l| l.is_dir()).map(|l| (a.key.display(), l))).collect()
+        };
+        if !todo.is_empty() {
+            let (m, shared) = (self.uninstaller.measured.clone(), self.shared.clone());
+            std::thread::spawn(move || {
+                for (key, dir) in todo {
+                    let b = tree_stats_lossy(&dir).bytes;
+                    m.lock().unwrap().insert(key, b);
+                    shared.lock().unwrap().dirty = true;
+                }
+            });
+        }
     }
 
     /// Called by the ticker. Returns true if a repaint is needed.
@@ -292,6 +310,12 @@ impl CharonApp {
         let q = self.uninstaller.query.to_lowercase();
         let mut apps: Vec<InstalledApp> =
             self.uninstaller.apps.iter().filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q) || a.publisher.to_lowercase().contains(&q)).cloned().collect();
+        {
+            let m = self.uninstaller.measured.lock().unwrap();
+            for a in apps.iter_mut().filter(|a| a.size == 0) {
+                a.size = m.get(&a.key.display()).copied().unwrap_or(0);
+            }
+        }
         match self.uninstaller.sort {
             Sort::Name => {}
             Sort::Size => apps.sort_by(|a, b| b.size.cmp(&a.size)),
@@ -377,7 +401,7 @@ impl CharonApp {
                     .gap_3()
                     .items_center()
                     .child(div().w(px(320.)).child(Input::new(&self.uninstaller.search).prefix(Icon::new(IconName::Search).small()).cleanable(true)))
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(format!("{count} apps")))
+                    .child(div().text_sm().text_color(theme.muted_foreground).child(if count == 1 { "1 app".to_string() } else { format!("{count} apps") }))
                     .when(picked > 0, |d| {
                         d.child(
                             Button::new("un-many")

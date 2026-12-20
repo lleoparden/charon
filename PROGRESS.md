@@ -74,3 +74,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [ ] P27 ideas: CPU temps need a driver (skip); maybe 'Restore point before big changes' (Checkpoint-Computer, admin); export Moved list; Ctrl+F search in Analyzer.
 - [x] P27a. Repair: Create a restore point (Checkpoint-Computer, admin; never run in tests).
 - [x] P27b. Analyzer Largest files: name filter (GUI-tested).
+- [x] P28. Uninstaller measures install folders when the registry has no size (sort by size is right now).
