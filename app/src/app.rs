@@ -72,6 +72,29 @@ struct Job {
     can_cancel: bool,
     cancel: Arc<AtomicBool>,
     result: Option<Result<Done, String>>,
+    started: std::time::Instant,
+}
+
+/// "12 s", "3 min", "1 h 5 min".
+fn fmt_secs(s: u64) -> String {
+    match s {
+        0..60 => format!("{s} s"),
+        60..3600 => format!("{} min", (s + 30) / 60),
+        _ => format!("{} h {} min", s / 3600, s % 3600 / 60),
+    }
+}
+
+/// "45% · about 2 min left", once there's enough progress to guess.
+fn progress_line(pct: f32, elapsed: u64) -> String {
+    if pct < 0. {
+        return format!("{} so far", fmt_secs(elapsed));
+    }
+    let mut t = format!("{pct:.0}%");
+    if pct >= 3. && pct < 100. && elapsed >= 3 {
+        let left = (elapsed as f32 * (100. - pct) / pct) as u64;
+        t.push_str(&format!(" · about {} left", fmt_secs(left.max(1))));
+    }
+    t
 }
 
 fn phase_report(p: Phase) -> (f32, String, bool) {
@@ -440,6 +463,7 @@ impl CharonApp {
             can_cancel: true,
             cancel: cancel.clone(),
             result: None,
+            started: std::time::Instant::now(),
         });
         let shared = self.shared.clone();
         std::thread::spawn(move || {
@@ -906,7 +930,9 @@ impl CharonApp {
         let job = s.job.as_ref()?;
         let (pct, text, can_cancel) = (job.pct, job.text.clone(), job.can_cancel);
         let cancel = job.cancel.clone();
+        let stopping = cancel.load(Ordering::Relaxed);
         let title = job.title.clone();
+        let elapsed = job.started.elapsed().as_secs();
         drop(s);
         let theme = cx.theme();
         Some(
@@ -921,11 +947,20 @@ impl CharonApp {
                     h_flex()
                         .gap_3()
                         .items_center()
-                        .child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).child(title))
-                        .child(Button::new("cancel-job").small().ghost().label("Cancel").disabled(!can_cancel).on_click(move |_, _, _| cancel.store(true, Ordering::Relaxed))),
+                        .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(title))
+                        .child(div().text_xs().text_color(theme.muted_foreground).child(progress_line(pct, elapsed)))
+                        .child(
+                            Button::new("cancel-job")
+                                .small()
+                                .ghost()
+                                .label(if stopping { "Stopping…" } else { "Cancel" })
+                                .tooltip(if can_cancel { "Stop safely: anything half-done is put back" } else { "This step can't be stopped halfway" })
+                                .disabled(!can_cancel || stopping)
+                                .on_click(move |_, _, _| cancel.store(true, Ordering::Relaxed)),
+                        ),
                 )
                 .child(if pct < 0. { Progress::new("job-progress").loading(true) } else { Progress::new("job-progress").value(pct) })
-                .child(div().text_xs().text_color(theme.muted_foreground).child(text)),
+                .child(div().text_xs().text_color(theme.muted_foreground).truncate().child(text)),
         )
     }
 
@@ -1095,7 +1130,7 @@ impl Render for CharonApp {
 
 #[cfg(test)]
 mod tests {
-    use super::fmt_size;
+    use super::{fmt_secs, fmt_size, progress_line};
 
     #[test]
     fn sizes_read_well() {
@@ -1103,6 +1138,10 @@ mod tests {
         assert_eq!(fmt_size(5 * 1024 * 1024), "5 MB");
         assert_eq!(fmt_size(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
         assert_eq!(fmt_size(12 << 40), "12.0 TB");
+        assert_eq!(progress_line(50., 60), "50% · about 1 min left");
+        assert_eq!(progress_line(1., 60), "1%");
+        assert_eq!(progress_line(-1., 75), "1 min so far");
+        assert_eq!(fmt_secs(3700), "1 h 1 min");
     }
 }
 

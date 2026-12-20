@@ -101,3 +101,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] U2. UX: equal-height PC Health cards; empty states for Disk Analyzer start, Duplicates start, Startup (and no-match); 'Files over 1/10/100 MB' label.
 - [x] U3. (ui-ux-pro-max guidance) Toasts: Copy path, shortcuts, short job results (no dialog to dismiss); Ignore update -> toast with Undo instead of silent; verified all icon buttons have tooltips; light theme checked. GUI-tested cleanup toast.
 - [x] U4. Keyboard shortcuts (Ctrl+F, Ctrl+1..9, Ctrl+,) + Keyboard card in Settings. GUI-tested with real key presses.
+- [x] U5. Job card: percent + 'about X left' (or 'X so far'), Cancel -> 'Stopping…' with tooltip, long titles truncate. Unit-tested text; live card not screenshotted (user returned). testback example moves test-store records back without GUI.
