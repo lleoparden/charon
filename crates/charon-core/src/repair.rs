@@ -18,6 +18,15 @@ pub struct Tool {
 pub fn tools() -> Vec<Tool> {
     vec![
         Tool {
+            id: "restore-point",
+            name: "Create a restore point",
+            about: "Saves Windows' settings so you can roll back with System Restore if a change goes wrong. Windows makes at most one a day; System Protection must be on for C:.",
+            exe: "powershell.exe",
+            args: &["-NoProfile", "-NonInteractive", "-Command", "Checkpoint-Computer -Description 'Charon' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop"],
+            admin: true,
+            takes: "about a minute",
+        },
+        Tool {
             id: "sfc",
             name: "Check system files",
             about: "Windows checks its own files and replaces damaged ones (sfc /scannow).",

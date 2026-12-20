@@ -72,3 +72,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P25. Batch uninstall: tick programs, uninstallers run one after another, one combined leftover review (GUI-tested with 2 dummy apps, scratchpad\make-dummy-named.ps1).
 - [x] P26. Empty publisher registry key removed after leftovers; Cleanup 'Old downloads' (90+ days, Recycle Bin, never automatic).
 - [ ] P27 ideas: CPU temps need a driver (skip); maybe 'Restore point before big changes' (Checkpoint-Computer, admin); export Moved list; Ctrl+F search in Analyzer.
+- [x] P27a. Repair: Create a restore point (Checkpoint-Computer, admin; never run in tests).
