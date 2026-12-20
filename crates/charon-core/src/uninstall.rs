@@ -409,6 +409,17 @@ pub fn backup_and_delete_key(key: &RegPath, backup_dir: &Path) -> Result<PathBuf
     let (parent, leaf) = key.path.rsplit_once('\\').context("bad key")?;
     let pk = key.root().open_subkey_with_flags(parent, KEY_READ | KEY_WRITE | KEY_WOW64_64KEY).with_context(|| format!("Cannot open {parent}"))?;
     pk.delete_subkey_all(leaf).with_context(|| format!("Cannot delete {}", key.display()))?;
+    // A publisher key left completely empty goes too (never shared branches).
+    let parent_key = RegPath::new(key.hive, parent);
+    let empty = pk.query_info().is_ok_and(|i| i.sub_keys == 0 && i.values == 0);
+    let generic = parent.rsplit('\\').next().is_some_and(|n| GENERIC.contains(&norm(n).as_str()));
+    if empty && !generic && is_safe_key(&parent_key) {
+        if let Some((gp, pleaf)) = parent.rsplit_once('\\') {
+            if let Ok(g) = key.root().open_subkey_with_flags(gp, KEY_READ | KEY_WRITE | KEY_WOW64_64KEY) {
+                let _ = g.delete_subkey(pleaf); // fails harmlessly if something appeared meanwhile
+            }
+        }
+    }
     Ok(file)
 }
 
@@ -565,6 +576,8 @@ mod tests {
         assert!(local.join("Unrelated").exists());
         assert!(hkcu.open_subkey(format!(r"{base}\Unrelated")).is_ok());
         assert!(hkcu.open_subkey(format!(r"{base}\Charon Dummy App")).is_err());
+        assert!(hkcu.open_subkey(format!(r"{base}\CharonTestCo")).is_err(), "the emptied publisher key goes too");
+        assert!(hkcu.open_subkey(&base).is_ok(), "a key that still holds others stays");
         hkcu.delete_subkey_all(&base).unwrap();
         let _ = KEY_ALL_ACCESS;
     }
