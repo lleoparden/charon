@@ -135,6 +135,8 @@ pub struct CharonApp {
     tweaks: tweaks_page::Tweaks,
     dupes: dupes_page::Dupes,
     _ticker: Task<()>,
+    /// Holds keyboard focus when no text box has it, so shortcuts always work.
+    keys: FocusHandle,
 }
 
 pub fn fmt_size(b: u64) -> String {
@@ -263,6 +265,11 @@ impl CharonApp {
             tweaks: Default::default(),
             dupes: Default::default(),
             _ticker: ticker,
+            keys: {
+                let h = cx.focus_handle();
+                window.focus(&h, cx);
+                h
+            },
         };
         app.refresh();
         app
@@ -529,6 +536,33 @@ impl CharonApp {
                 true
             })
         });
+    }
+
+    /// Ctrl+F: the page's search box. Ctrl+1…9: the first nine pages, in sidebar order. Ctrl+, : Settings.
+    fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        if !k.modifiers.control || k.modifiers.alt || k.modifiers.shift {
+            return;
+        }
+        const ORDER: [Page; 9] = [Page::Programs, Page::Games, Page::Moved, Page::Analyzer, Page::Dupes, Page::Cleanup, Page::Uninstaller, Page::Startup, Page::Updates];
+        match k.key.as_str() {
+            "f" => {
+                let input = match self.page {
+                    Page::Programs | Page::Games | Page::Analyzer | Page::Startup => Some(self.file_filter.clone()),
+                    Page::Uninstaller => Some(self.uninstaller.search.clone()),
+                    Page::Install => Some(self.installer.search.clone()),
+                    _ => None,
+                };
+                if let Some(i) = input {
+                    i.update(cx, |s, cx| s.focus(window, cx));
+                    cx.stop_propagation();
+                }
+            }
+            "," => self.page = Page::About,
+            d if d.len() == 1 && ("1"..="9").contains(&d) => self.page = ORDER[d.parse::<usize>().unwrap() - 1],
+            _ => return,
+        }
+        cx.notify();
     }
 
     fn show_result(&mut self, job: Job, window: &mut Window, cx: &mut Context<Self>) {
@@ -963,6 +997,14 @@ impl CharonApp {
                     })))
             })), cx))
             .child(settings_card("Updates", self.self_update_settings(cx), cx))
+            .child(settings_card(
+                "Keyboard",
+                v_flex().gap_1().children(
+                    [("Ctrl+F", "Search the page"), ("Ctrl+1 … Ctrl+9", "Programs, Epic Games, Moved, Disk Analyzer, Duplicates, Cleanup, Uninstaller, Startup, Updates"), ("Ctrl+,", "Settings"), ("Shift+F10", "Right-click menu of the focused row")]
+                        .map(|(k, what)| h_flex().gap_3().items_start().child(div().w(px(120.)).flex_none().text_sm().font_weight(FontWeight::MEDIUM).child(k)).child(div().flex_1().min_w_0().text_sm().text_color(muted).child(what))),
+                ),
+                cx,
+            ))
             .child(div().h(px(4.)))
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("How Charon works"))
             .child(p("Charon moves a program's folder to another drive, then leaves a link (a Windows junction) at the old place. Windows, shortcuts, updaters and uninstallers keep using the old path, and the link sends them to the new drive. The space is freed on C:."))
@@ -1023,6 +1065,8 @@ impl Render for CharonApp {
         let show_picker = matches!(self.page, Page::Programs | Page::Games) || (self.page == Page::Moved && !self.moves.is_empty());
         let job = self.job_card(cx);
         h_flex()
+            .track_focus(&self.keys)
+            .on_key_down(cx.listener(Self::on_key))
             .size_full()
             .text_color(cx.theme().foreground)
             .child(self.sidebar(cx))

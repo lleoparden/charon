@@ -12,7 +12,7 @@ pub(super) struct Installer {
     installed: Arc<Mutex<Option<Result<Vec<&'static str>, String>>>>,
     started: bool,
     picked: BTreeSet<&'static str>,
-    search: Entity<InputState>,
+    pub(super) search: Entity<InputState>,
     /// Search results for any winget app; Some(None) while searching.
     found: Arc<Mutex<Option<Option<Result<Vec<Found>, String>>>>>,
     _sub: Subscription,

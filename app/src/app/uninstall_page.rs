@@ -16,7 +16,7 @@ pub(super) struct Review {
 pub(super) struct Uninstaller {
     apps: Vec<InstalledApp>,
     loaded: bool,
-    search: Entity<InputState>,
+    pub(super) search: Entity<InputState>,
     query: String,
     review: Option<Review>,
     /// A worker thread drops its finished review here; the ticker picks it up.
