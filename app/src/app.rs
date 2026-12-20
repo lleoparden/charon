@@ -917,6 +917,7 @@ impl CharonApp {
                     ))))
                     .child(auto_switch),
             )
+            .children(last_auto_clean().map(|t| div().text_xs().text_color(muted).child(t)))
             .child(div().h(px(8.)))
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("How Charon works"))
             .child(p("Charon moves a program's folder to another drive, then leaves a link (a Windows junction) at the old place. Windows, shortcuts, updaters and uninstallers keep using the old path, and the link sends them to the new drive. The space is freed on C:."))
@@ -1008,4 +1009,19 @@ mod tests {
         assert_eq!(fmt_size(5 * 1024 * 1024), "5 MB");
         assert_eq!(fmt_size(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
     }
+}
+
+/// "Last run 2 days ago: freed 1.2 GB" from the weekly cleanup's log, if it ever ran.
+fn last_auto_clean() -> Option<String> {
+    let log = std::fs::read_to_string(charon_core::cleanup::auto_log()).ok()?;
+    let mut parts = log.lines().last()?.split_whitespace();
+    let when: u64 = parts.next()?.parse().ok()?;
+    let freed: u64 = parts.nth(1)?.parse().ok()?;
+    let days = charon_core::store::now_secs().saturating_sub(when) / 86400;
+    let ago = match days {
+        0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        d => format!("{d} days ago"),
+    };
+    Some(format!("Last run {ago}: freed {}", fmt_size(freed)))
 }
