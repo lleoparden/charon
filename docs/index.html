@@ -3,130 +3,169 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Charon: free up your C: drive</title>
-<meta name="description" content="Charon moves programs off a full C: drive without breaking them, and keeps Windows tidy. Free and open source.">
+<title>Charon: ferry your programs off C:</title>
+<meta name="description" content="Charon moves programs off a full C: drive to another drive, and they keep working. Disk analyzer, uninstaller, cleanup and PC health in one free app.">
+<meta property="og:title" content="Charon: ferry your programs off C:">
+<meta property="og:description" content="Move programs to another drive without breaking them. Free and open source for Windows.">
+<meta property="og:image" content="https://lleoparden.github.io/charon/shot-analyzer.png">
 <link rel="icon" href="favicon.ico">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400;500&family=Atkinson+Hyperlegible+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;600&family=Onest:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="charon.css">
 </head>
 <body>
 
-<header class="slab">
-  <div class="wrap slab__row">
-    <a class="wordmark" href="#top">Charon</a>
+<header class="top">
+  <div class="wrap top__row">
+    <a class="wordmark" href="#crossing" aria-label="Charon, back to the top">
+      <img src="favicon.ico" width="28" height="28" alt="">
+      <span>Charon</span>
+    </a>
     <nav aria-label="Page">
-      <a href="#how">How it works</a>
+      <a href="#tools">Tools</a>
       <a href="#safety">Safety</a>
-      <a href="https://github.com/lleoparden/charon">Source</a>
+      <a href="https://github.com/lleoparden/charon">GitHub</a>
     </nav>
-    <a class="btn btn--primary" href="https://github.com/lleoparden/charon/releases/latest">Download</a>
+    <a class="btn btn--coin" href="https://github.com/lleoparden/charon/releases/latest">Download</a>
   </div>
 </header>
 
-<main id="top">
+<main>
 
-  <section class="hero wrap">
-    <div class="hero__text">
-      <h1>Free up your C: drive.</h1>
-      <p class="lead">Move programs to another drive without breaking them.</p>
-      <div class="actions">
-        <a class="btn btn--primary btn--lg" href="https://github.com/lleoparden/charon/releases/latest">Download for Windows</a>
-        <a class="btn" href="https://github.com/lleoparden/charon">View the source</a>
+  <section class="crossing" id="crossing">
+    <div class="wrap crossing__text">
+      <h1>Ferry your programs off&nbsp;C:</h1>
+      <div class="crossing__foot">
+        <p class="lead">Charon moves them to another drive, and they keep working.</p>
+        <div class="actions">
+          <a class="btn btn--coin btn--lg" href="https://github.com/lleoparden/charon/releases/latest">Download for Windows</a>
+          <a class="btn btn--ghost btn--lg" href="https://github.com/lleoparden/charon">Source on GitHub</a>
+        </div>
       </div>
-      <p class="fine">Free and open source. One file, no installer. Windows 10 and 11.</p>
     </div>
-    <figure class="screen screen--hero">
-      <img src="shot-analyzer.png" width="1076" height="759" alt="Charon's Disk Analyzer showing C: as a folder tree beside a treemap of the space each folder uses.">
+
+    <div class="river wrap" role="img" aria-label="A program leaving a full C: drive for a drive with room">
+      <div class="bank">
+        <div class="bank__name">C:</div>
+        <div class="meter"><span class="meter__fill meter__fill--c"></span></div>
+        <div class="bank__note">System drive, nearly full</div>
+      </div>
+      <div class="water">
+        <span class="wake"></span>
+        <span class="boat">Program Files\Game</span>
+      </div>
+      <div class="bank">
+        <div class="bank__name">E:</div>
+        <div class="meter"><span class="meter__fill meter__fill--e"></span></div>
+        <div class="bank__note">Any drive with room</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="look wrap">
+    <div class="look__head">
+      <h2>First, see what fills it.</h2>
+      <p>The Disk Analyzer maps every folder by size in seconds, then tells you what can cross and what can simply go.</p>
+    </div>
+    <figure class="frame">
+      <img src="shot-analyzer.png" width="1076" height="759" alt="Charon's Disk Analyzer: drive C: as a folder tree with sizes beside a treemap of the space each folder uses.">
     </figure>
   </section>
 
-  <ol class="stages wrap" id="how">
+  <section class="cargo wrap">
+    <h2>What usually weighs C: down</h2>
+    <div class="cargo__cols">
+      <div>
+        <h3 class="cargo__tag cargo__tag--move">Carried across</h3>
+        <ul class="cargo__list">
+          <li>Steam and Epic games</li>
+          <li>AI models in Ollama</li>
+          <li>Anything in Program Files</li>
+          <li>Any big folder you pick</li>
+        </ul>
+      </div>
+      <div>
+        <h3 class="cargo__tag cargo__tag--clear">Cleared away</h3>
+        <ul class="cargo__list">
+          <li>Windows Update downloads</li>
+          <li>Graphics shader caches</li>
+          <li>Driver installer leftovers</li>
+          <li>What uninstallers leave behind</li>
+        </ul>
+      </div>
+    </div>
+  </section>
 
-    <li class="stage">
-      <div class="stage__text">
-        <h2>1. See what fills C:</h2>
-        <p>Scan any drive in seconds. Folders by size, a map of the space, the biggest files, and plain advice on what can move or go.</p>
-      </div>
-      <div class="panels tabs-list" aria-label="What the Disk Analyzer shows">
-        <div><span class="k">Suggestions</span><span class="v">what to move, what to clean</span></div>
-        <div><span class="k">Folders</span><span class="v">a tree and a treemap</span></div>
-        <div><span class="k">Largest files</span><span class="v">tick several, send them to the Recycle Bin</span></div>
-        <div><span class="k">File types</span><span class="v">click one to list its biggest files</span></div>
-      </div>
-    </li>
+  <section class="tools wrap" id="tools">
+    <div class="tools__head">
+      <h2>Twelve tools, one window</h2>
+      <p>Uninstaller, duplicates, startup, app updates, new-PC installs and reversible tweaks, all around one job: keeping C: clear.</p>
+    </div>
 
-    <li class="stage stage--signature">
-      <div class="stage__text">
-        <h2>2. Carry it across</h2>
-        <p>Charon copies the program to the drive you pick, checks every file, then leaves a link where it was. Shortcuts, updaters and uninstallers keep working.</p>
-      </div>
-      <div class="panels record" aria-label="One program before and after a move">
-        <div class="record__head"><span>Dummy App, moved to E:</span><span class="measured cool">403 MB freed on C:</span></div>
-        <div class="row row--minus"><span class="sign">−</span><span class="measured">C:\Program Files\Dummy App</span><span class="v">the folder, 203 files</span></div>
-        <div class="row row--plus"><span class="sign">+</span><span class="measured">C:\Program Files\Dummy App</span><span class="v">a link to the new place</span></div>
-        <div class="row row--plus"><span class="sign">+</span><span class="measured">E:\Charon\Program Files\Dummy App</span><span class="v">the files, each one checked</span></div>
-        <div class="record__foot">Move it back, or on to another drive, any time. The link is re-pointed, never chained.</div>
-      </div>
-    </li>
+    <div class="tabs">
+      <input type="radio" name="shot" id="t-disks" checked>
+      <label for="t-disks">Disk health</label>
+      <input type="radio" name="shot" id="t-health">
+      <label for="t-health">PC Health</label>
+      <input type="radio" name="shot" id="t-updates">
+      <label for="t-updates">App updates</label>
 
-    <li class="stage">
-      <div class="stage__text">
-        <h2>3. Clear the rest</h2>
-        <p>Uninstall programs completely, including the folders and registry entries they leave behind. Clean temp files and caches. Find duplicates by their contents.</p>
-      </div>
-      <div class="panels tabs-list" aria-label="Cleanup and removal tools">
-        <div><span class="k">Uninstaller</span><span class="v">the app’s own uninstaller, then its leftovers</span></div>
-        <div><span class="k">Cleanup</span><span class="v">temp, update, browser, shader and launcher caches</span></div>
-        <div><span class="k">Duplicates</span><span class="v">keeps at least one copy</span></div>
-        <div><span class="k">Debloat</span><span class="v">unused Store apps, ads and tracking, all reversible</span></div>
-      </div>
-    </li>
-
-    <li class="stage">
-      <div class="stage__text">
-        <h2>4. Keep the PC well</h2>
-        <p>Live processor and memory, disk health read from the drive itself, startup programs, and a health check in plain words.</p>
-      </div>
-      <figure class="screen">
-        <img src="shot-health.png" width="1076" height="759" loading="lazy" alt="Charon's PC Health page with processor, memory and uptime cards, a health check and the programs using the most memory.">
+      <figure class="frame tab tab--disks">
+        <img src="shot-disks.png" width="1076" height="759" loading="lazy" alt="Disk health: an NVMe drive with temperature, wear, hours powered on, data written and read, and unsafe shutdowns.">
+        <figcaption>Read straight from the drive: wear, temperature and every terabyte ever written.</figcaption>
       </figure>
-    </li>
-
-  </ol>
-
-  <section class="safety wrap" id="safety">
-    <h2>Nothing is lost on the way</h2>
-    <div class="panels safety__grid">
-      <div><h3>Copy, check, then delete</h3><p>A move deletes the original only after every file is verified. Any failure puts everything back.</p></div>
-      <div><h3>Crash-proof</h3><p>A move cut off by a power cut is finished or undone the next time Charon starts.</p></div>
-      <div><h3>Recycle Bin first</h3><p>Leftovers, duplicates and files you remove go to the Recycle Bin. Registry keys are backed up before removal.</p></div>
-      <div><h3>Hands off Windows</h3><p>Windows’ own folders and system parts are never moved or deleted.</p></div>
+      <figure class="frame tab tab--health">
+        <img src="shot-health.png" width="1076" height="759" loading="lazy" alt="PC Health: processor, memory and uptime, a health check, and the programs using the most memory.">
+        <figcaption>Live processor and memory, the heaviest programs, and a health check in plain words.</figcaption>
+      </figure>
+      <figure class="frame tab tab--updates">
+        <img src="shot-updates.png" width="1076" height="759" loading="lazy" alt="App updates: installed apps with newer versions found by winget, each with Update and Ignore.">
+        <figcaption>Every app with a newer version, updated one at a time or all at once.</figcaption>
+      </figure>
     </div>
   </section>
 
-  <section class="close wrap" id="download">
-    <div class="close__text">
-      <h2>Set up a new PC in one go.</h2>
-      <p class="lead">Install ready-made sets of apps for developers, designers, gamers or students, and keep every app updated.</p>
-      <div class="actions">
-        <a class="btn btn--primary btn--lg" href="https://github.com/lleoparden/charon/releases/latest">Download Charon</a>
-      </div>
-      <p class="fine">Needs Windows 10 or 11 and admin rights to change Program Files. Charon updates itself.</p>
+  <section class="safety" id="safety">
+    <div class="wrap">
+      <h2>The ferryman drops nothing.</h2>
+      <ol class="safety__list">
+        <li><strong>Copy, check, then delete.</strong> The original goes only after every file has arrived intact.</li>
+        <li><strong>Power cut mid-move?</strong> Charon finishes or undoes it the next time it starts.</li>
+        <li><strong>Recycle Bin first.</strong> Removed files can come back, and registry keys are backed up.</li>
+        <li><strong>Windows stays put.</strong> Its own folders are never moved or deleted.</li>
+      </ol>
     </div>
-    <figure class="screen">
-      <img src="shot-updates.png" width="1076" height="759" loading="lazy" alt="Charon's Updates page listing installed apps with newer versions from winget.">
-    </figure>
+  </section>
+
+  <section class="obol wrap">
+    <div class="coin" aria-hidden="true"><span>C:</span></div>
+    <div class="obol__text">
+      <h2>Charon asked for a coin. This one is free.</h2>
+      <p class="lead">One file, no installer, open source. Windows 10 and 11.</p>
+      <div class="actions">
+        <a class="btn btn--coin btn--lg" href="https://github.com/lleoparden/charon/releases/latest">Download Charon</a>
+      </div>
+      <p class="fine">Asks for admin rights to change Program Files. Updates itself.</p>
+    </div>
   </section>
 
 </main>
 
-<footer class="letter wrap">
-  <p class="letter__line">Charon ferried souls across the river. This one ferries programs across your drives.</p>
-  <p class="letter__sign">The Charon project, December 2026.</p>
-  <p class="letter__links"><a href="https://github.com/lleoparden/charon">GitHub</a> <a href="https://github.com/lleoparden/charon/releases">Releases</a> <a href="https://github.com/lleoparden/charon/issues">Report a problem</a> <a href="https://github.com/lleoparden/charon/blob/main/LICENSE">MIT license</a></p>
+<footer class="foot">
+  <div class="wrap foot__row">
+    <span class="foot__name">Charon</span>
+    <a href="https://github.com/lleoparden/charon/releases">Releases</a>
+    <a href="https://github.com/lleoparden/charon/issues">Report a problem</a>
+    <a href="https://github.com/lleoparden/charon/blob/main/LICENSE">MIT license</a>
+  </div>
 </footer>
 
+<script>
+  // The boat's run is the width of the water; without this it falls back to 360px.
+  const w = document.querySelector('.water');
+  const set = () => w.style.setProperty('--water-w', w.clientWidth + 'px');
+  set(); addEventListener('resize', set);
+</script>
 </body>
 </html>
