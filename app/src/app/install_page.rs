@@ -78,6 +78,73 @@ impl CharonApp {
         });
     }
 
+    fn save_app_list(&mut self, cx: &mut Context<Self>) {
+        let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join("Documents");
+        let target = cx.prompt_for_new_path(&home, Some("my-apps.json"));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(p))) = target.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.start_job("Saving your app list".into(), "Couldn't save the list", cx, move |report, _| {
+                        report(-1., "Asking winget which apps are installed…".into(), true);
+                        let n = install::save_list(&p)?;
+                        Ok(Done { title: "App list saved".into(), body: format!("{n} apps saved to {}.\n\nOn the new PC, open Install apps and press Install from a list.", p.display()) })
+                    });
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn pick_app_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open".into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(p))) = paths.await {
+                if let Some(p) = p.into_iter().next() {
+                    let _ = this.update_in(cx, |app, window, cx| match install::read_list(&p) {
+                        Ok(ids) if !ids.is_empty() => app.confirm_install_list(ids, window, cx),
+                        Ok(_) => alert(window, cx, "No apps in that list", "It has no apps winget can install."),
+                        Err(e) => alert(window, cx, "Can't use that file", format!("{e:#}")),
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn confirm_install_list(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let title: SharedString = format!("Install {} apps from the list?", ids.len()).into();
+        let desc: SharedString = format!("{}\n\nwinget installs each one quietly; apps you already have are skipped by winget. By continuing you accept each app's license terms.", ids.join(", ")).into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, ids) = (entity.clone(), ids.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("Install all").show_cancel(true).on_ok(move |_, _, cx| {
+                let ids = ids.clone();
+                let _ = entity.update(cx, |this, cx| {
+                    this.start_job(format!("Installing {} apps", ids.len()), "Couldn't install", cx, move |report, cancel| {
+                        let (mut ok, mut failed) = (0, Vec::new());
+                        for (i, id) in ids.iter().enumerate() {
+                            if cancel.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            report(i as f32 * 100. / ids.len() as f32, format!("Installing {id} ({} of {})…", i + 1, ids.len()), true);
+                            match install::install_found(id) {
+                                Ok(()) => ok += 1,
+                                Err(e) => failed.push(format!("{e:#}")),
+                            }
+                        }
+                        let mut body = format!("{ok} installed.");
+                        if !failed.is_empty() {
+                            body.push_str(&format!("\n\n{} didn't install (some may already be installed):\n{}", failed.len(), failed.join("\n")));
+                        }
+                        Ok(Done { title: "Apps installed".into(), body })
+                    });
+                    this.installer.started = false;
+                });
+                true
+            })
+        });
+    }
+
     fn confirm_install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ids: Vec<&'static str> = self.installer.picked.iter().copied().collect();
         let names = ids.iter().filter_map(|id| APPS.iter().find(|a| a.0 == *id)).map(|a| a.1).collect::<Vec<_>>().join(", ");
@@ -221,6 +288,8 @@ impl CharonApp {
                         this.installer.picked.clear();
                         cx.notify();
                     }))))
+                    .child(Button::new("list-save").small().ghost().icon(Icon::new(IconName::Save)).label("Save my app list").tooltip("Save every installed app to a file, for a new PC").disabled(busy).on_click(cx.listener(|this, _, _, cx| this.save_app_list(cx))))
+                    .child(Button::new("list-load").small().ghost().icon(Icon::new(IconName::FolderOpen)).label("Install from a list").disabled(busy || testing).on_click(cx.listener(|this, _, window, cx| this.pick_app_list(window, cx))))
                     .when(checking, |d| d.child(div().text_xs().text_color(theme.muted_foreground).child("Checking what's already installed…")))
                     .when(testing, |d| d.child(div().text_xs().text_color(theme.muted_foreground).child("Installing is off in test mode."))),
             )

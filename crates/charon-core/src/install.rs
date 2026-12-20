@@ -122,6 +122,46 @@ pub fn install_found(id: &str) -> Result<()> {
     crate::updates::winget(&["install", "--id", id, "--exact", "--silent", "--source", "winget"], id)
 }
 
+/// Saves every installed app winget knows about to a file (winget's own export format),
+/// to install them all again on another PC.
+pub fn save_list(path: &std::path::Path) -> Result<usize> {
+    let p = path.to_string_lossy().to_string();
+    let _ = Command::new("winget")
+        .args(["export", "-o", &p, "--source", "winget", "--accept-source-agreements", "--disable-interactivity"])
+        .creation_flags(NO_WINDOW)
+        .output()
+        .context("Could not run winget")?;
+    // winget lists apps it can't match on stderr and still writes the file, so check the file.
+    let n = read_list(path)?.len();
+    anyhow::ensure!(n > 0, "winget didn't save any apps.");
+    Ok(n)
+}
+
+/// Package ids from a saved list (Charon's or `winget export`'s), winget source only.
+pub fn read_list(path: &std::path::Path) -> Result<Vec<String>> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("Can't read {}", path.display()))?;
+    parse_list(&text)
+}
+
+fn parse_list(text: &str) -> Result<Vec<String>> {
+    let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).context("That isn't an app list saved by Charon or winget.")?;
+    let mut ids = Vec::new();
+    for src in v["Sources"].as_array().into_iter().flatten() {
+        // Store packages install from the Store, not with --source winget.
+        if src["SourceDetails"]["Name"].as_str().is_some_and(|n| n != "winget") {
+            continue;
+        }
+        for p in src["Packages"].as_array().into_iter().flatten() {
+            if let Some(id) = p["PackageIdentifier"].as_str().filter(|id| is_id(id)) {
+                if !ids.iter().any(|x: &String| x == id) {
+                    ids.push(id.to_string());
+                }
+            }
+        }
+    }
+    Ok(ids)
+}
+
 /// Installs one app silently. The user accepted the license terms in Charon's dialog.
 pub fn install(id: &str) -> Result<()> {
     // Only ids from our own list: nothing typed or read from elsewhere reaches winget.
@@ -149,6 +189,13 @@ mod tests {
         assert!(install("Evil.Thing --override x").is_err());
         assert!(install_found("Evil.Thing --override x").is_err());
         assert!(install_found("--override").is_err());
+    }
+
+    #[test]
+    fn reads_saved_lists() {
+        let text = r#"{"Sources":[{"Packages":[{"PackageIdentifier":"7zip.7zip"},{"PackageIdentifier":"--evil"},{"PackageIdentifier":"7zip.7zip"}],"SourceDetails":{"Name":"winget"}},{"Packages":[{"PackageIdentifier":"9NBLGGH4VVNH"}],"SourceDetails":{"Name":"msstore"}}]}"#;
+        assert_eq!(parse_list(text).unwrap(), vec!["7zip.7zip"]);
+        assert!(parse_list("not json").is_err());
     }
 
     #[test]
