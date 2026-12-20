@@ -76,7 +76,7 @@ impl Monitor {
         }
         let mut top: Vec<ProcGroup> = groups.into_values().collect();
         top.sort_by(|a, b| b.memory.cmp(&a.memory));
-        top.truncate(8);
+        // All programs, biggest memory first; the page shows the top few by memory or CPU.
         let cpus = self.sys.cpus();
         Snapshot {
             top,

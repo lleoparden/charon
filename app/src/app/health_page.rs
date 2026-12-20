@@ -25,11 +25,13 @@ pub(super) struct Health {
     /// WMI data, read once on a worker thread.
     slow: Arc<Mutex<Slow>>,
     started: bool,
+    /// Rank the top programs by CPU instead of memory.
+    by_cpu: bool,
 }
 
 impl Default for Health {
     fn default() -> Self {
-        Self { monitor: Monitor::new(), latest: Snapshot::default(), cpu: VecDeque::new(), mem: VecDeque::new(), last: None, slow: Default::default(), started: false }
+        Self { monitor: Monitor::new(), latest: Snapshot::default(), cpu: VecDeque::new(), mem: VecDeque::new(), last: None, slow: Default::default(), started: false, by_cpu: false }
     }
 }
 
@@ -222,8 +224,23 @@ impl CharonApp {
             c
         });
 
-        let mut top = self.card("Programs using the most memory", cx);
-        for (i, g) in s.top.iter().enumerate() {
+        let by_cpu = self.health.by_cpu;
+        let mut ranked = s.top.clone();
+        if by_cpu {
+            ranked.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
+        }
+        ranked.truncate(8);
+        let toggle = |id: &'static str, label: &'static str, cpu: bool, cx: &mut Context<Self>| {
+            let b = Button::new(id).xsmall().label(label);
+            let b = if by_cpu == cpu { b.outline().selected(true) } else { b.ghost() };
+            b.on_click(cx.listener(move |this, _, _, cx| {
+                this.health.by_cpu = cpu;
+                cx.notify();
+            }))
+        };
+        let mut top = self.card(if by_cpu { "Programs using the most CPU" } else { "Programs using the most memory" }, cx)
+            .child(h_flex().gap_1().child(toggle("top-mem", "Memory", false, cx)).child(toggle("top-cpu", "CPU", true, cx)));
+        for (i, g) in ranked.iter().enumerate() {
             let group = g.clone();
             top = top.child(
                 h_flex()
