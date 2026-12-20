@@ -147,6 +147,15 @@ pub fn targets() -> Vec<Target> {
             false,
             true,
         ),
+        t(
+            "win-logs",
+            "Windows log files",
+            "Old logs from Windows updates and setup (CBS, DISM, setup). Logs from the last day are kept.",
+            vec![win.join(r"Logs\CBS"), win.join(r"Logs\DISM"), win.join(r"Logs\MoSetup"), win.join(r"Logs\WindowsUpdate"), win.join(r"Panther\UnattendGC")],
+            DAY,
+            true,
+            false,
+        ),
         t("thumbs", "Thumbnail cache", "Small previews Explorer makes of pictures and videos. It rebuilds them as you browse.", vec![local.join(r"Microsoft\Windows\Explorer")], Duration::ZERO, false, false),
         t("browsers", "Browser caches", "Cached pages and images in Chrome, Edge, Brave, Vivaldi and Firefox. Your logins, history and bookmarks are not touched. Close the browser first.", browsers, Duration::ZERO, false, true),
         t(
