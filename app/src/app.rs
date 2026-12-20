@@ -117,6 +117,10 @@ pub struct CharonApp {
     auto_clean_checking: Arc<AtomicBool>,
     analyzer: analyzer_page::Analyzer,
     uninstaller: uninstall_page::Uninstaller,
+    /// Filter box for the analyzer's Largest files tab.
+    file_filter: Entity<gpui_kit::component::input::InputState>,
+    file_query: Arc<Mutex<String>>,
+    _filter_sub: Subscription,
     cleanup: cleanup_page::Cleanup,
     health: health_page::Health,
     startup: startup_page::Startup,
@@ -211,7 +215,21 @@ impl CharonApp {
                 }
             }
         });
+        let file_filter = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("Filter by name, e.g. .mp4 or setup"));
+        let file_query: Arc<Mutex<String>> = Default::default();
+        let filter_sub = {
+            let q = file_query.clone();
+            cx.subscribe_in(&file_filter, window, move |_, state, event, _, cx| {
+                if matches!(event, gpui_kit::component::input::InputEvent::Change) {
+                    *q.lock().unwrap() = state.read(cx).value().to_lowercase();
+                    cx.notify();
+                }
+            })
+        };
         let mut app = Self {
+            file_filter,
+            file_query,
+            _filter_sub: filter_sub,
             page: Page::Programs,
             programs: Vec::new(),
             games: Vec::new(),

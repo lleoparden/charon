@@ -516,17 +516,26 @@ impl CharonApp {
     }
 
     fn largest_files(&mut self, scan: Arc<Scan>, cx: &mut Context<Self>) -> AnyElement {
-        let count = scan.largest.len();
-        if count == 0 {
+        if scan.largest.is_empty() {
             return div().py_8().text_color(cx.theme().muted_foreground).child("No files over 10 MB here.").into_any_element();
         }
-        uniform_list(
+        let q = self.file_query.lock().unwrap().clone();
+        let matches: Arc<Vec<usize>> = Arc::new((0..scan.largest.len()).filter(|&i| q.is_empty() || scan.largest[i].path.to_string_lossy().to_lowercase().contains(&q)).collect());
+        let count = matches.len();
+        let shown: u64 = matches.iter().map(|&i| scan.largest[i].size).sum();
+        let header = h_flex()
+            .gap_3()
+            .items_center()
+            .child(div().w(px(320.)).child(gpui_kit::component::input::Input::new(&self.file_filter).prefix(Icon::new(IconName::Search).small()).cleanable(true)))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("{count} files · {}", fmt_size(shown))));
+        let list = uniform_list(
             "largest-files",
             count,
             cx.processor(move |this, range: Range<usize>, _window, cx| {
                 let theme = cx.theme().clone();
                 let Some(scan) = this.analyzer.scan.clone() else { return Vec::new() };
                 range
+                    .filter_map(|i| matches.get(i).copied())
                     .filter_map(|i| scan.largest.get(i).map(|f| (i, f.clone())))
                     .map(|(i, f)| {
                         let name = f.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -569,8 +578,8 @@ impl CharonApp {
                     .collect()
             }),
         )
-        .flex_1()
-        .into_any_element()
+        .flex_1();
+        v_flex().flex_1().min_h_0().gap_3().child(header).child(list).into_any_element()
     }
 
     fn file_types(&mut self, scan: Arc<Scan>, cx: &mut Context<Self>) -> AnyElement {
