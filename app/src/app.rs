@@ -29,6 +29,7 @@ mod tweaks_page;
 mod dupes_page;
 mod install_page;
 mod selfupdate_page;
+mod hash_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -44,6 +45,7 @@ enum Page {
     Install,
     Tweaks,
     Dupes,
+    Hash,
     About,
 }
 
@@ -153,6 +155,7 @@ pub struct CharonApp {
     updates: updates_page::Updates,
     installer: install_page::Installer,
     selfupdate: selfupdate_page::SelfUpdate,
+    hasher: hash_page::Hasher,
     /// Window place last written to window.txt.
     saved_bounds: String,
     tweaks: tweaks_page::Tweaks,
@@ -284,6 +287,7 @@ impl CharonApp {
             updates: Default::default(),
             installer: install_page::Installer::new(window, cx),
             selfupdate: Default::default(),
+            hasher: hash_page::Hasher::new(window, cx),
             saved_bounds: String::new(),
             tweaks: Default::default(),
             dupes: Default::default(),
@@ -299,6 +303,20 @@ impl CharonApp {
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((kind, path)) = take_request() {
+            match kind.as_str() {
+                "hash" => {
+                    self.page = Page::Hash;
+                    self.hash_file(path, cx);
+                }
+                "move" if !self.busy() => {
+                    self.page = Page::Programs;
+                    self.offer_folder_move(path, window, cx);
+                }
+                _ => {}
+            }
+            cx.notify();
+        }
         if let Some(t) = bounds_text(window.window_bounds()).filter(|t| *t != self.saved_bounds) {
             let _ = std::fs::create_dir_all(window_file().parent().unwrap());
             let _ = std::fs::write(window_file(), &t);
@@ -642,6 +660,7 @@ impl CharonApp {
                     self.nav_item("Moved", IconName::ArrowLeftRight, Page::Moved, cx),
                     self.nav_item("Disk Analyzer", IconName::ChartPie, Page::Analyzer, cx),
                     self.nav_item("Duplicates", IconName::Copy, Page::Dupes, cx),
+                    self.nav_item("File hash", IconName::FingerprintPattern, Page::Hash, cx),
                     self.nav_item("Cleanup", IconName::Sparkles, Page::Cleanup, cx),
                 ])),
             )
@@ -1077,6 +1096,7 @@ impl Render for CharonApp {
             Page::Updates => ("Updates", "Apps with newer versions, found by winget. Update one, or all at once."),
             Page::Install => ("Install apps", "Set up a new PC in one go: pick a ready-made set or the apps you want."),
             Page::Tweaks => ("Tweaks", "Small Windows settings that make it calmer and quicker. Each one can be switched back."),
+            Page::Hash => ("File hash", "Check that a file is exactly the one its publisher released."),
             Page::Dupes => ("Duplicates", "Identical files in more than one place. Keep one copy, send the rest to the Recycle Bin."),
             Page::About => ("Settings", "How Charon looks, how it keeps your files safe, and where it keeps its records."),
         };
@@ -1092,6 +1112,7 @@ impl Render for CharonApp {
             Page::Updates => self.updates_page(cx),
             Page::Install => self.install_page(cx),
             Page::Tweaks => self.tweaks_page(cx),
+            Page::Hash => self.hash_page(cx),
             Page::Dupes => self.dupes_page(cx),
             Page::About => self.about(cx).into_any_element(),
         };
@@ -1219,6 +1240,7 @@ fn start_page() -> Page {
         "install" => Page::Install,
         "tweaks" => Page::Tweaks,
         "dupes" => Page::Dupes,
+        "hash" => Page::Hash,
         "settings" => Page::About,
         _ => Page::Programs,
     }
@@ -1255,4 +1277,28 @@ fn settings_card(title: &str, body: impl IntoElement, cx: &App) -> Div {
 /// A short success message in the corner: feedback for quick actions that change nothing else on screen.
 pub(crate) fn toast(window: &mut Window, cx: &mut App, text: impl Into<SharedString>) {
     window.push_notification(gpui_kit::component::notification::Notification::success(text.into()), cx);
+}
+
+fn request_file() -> PathBuf {
+    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(r"Charon\request.txt")
+}
+
+/// Leaves "hash" or "move" and a path for the Charon window to pick up.
+pub fn post_request(kind: &str, path: &str) {
+    let f = request_file();
+    let _ = std::fs::create_dir_all(f.parent().unwrap());
+    let _ = std::fs::write(f, format!("{kind}\n{path}"));
+}
+
+/// The pending request, if any; only ones a few seconds old, so a stale file never acts later.
+fn take_request() -> Option<(String, PathBuf)> {
+    let f = request_file();
+    let age = std::fs::metadata(&f).ok()?.modified().ok()?.elapsed().ok()?;
+    let text = std::fs::read_to_string(&f).ok();
+    let _ = std::fs::remove_file(&f);
+    if age > Duration::from_secs(60) {
+        return None;
+    }
+    let (kind, path) = text?.split_once('\n').map(|(k, p)| (k.to_string(), PathBuf::from(p.trim())))?;
+    path.exists().then_some((kind, path))
 }

@@ -18,6 +18,13 @@ fn main() {
     let testing = std::env::var_os("CHARON_TEST_ROOT").is_some();
     // Opening Charon twice shows the open window instead (checked before the admin prompt).
     let after_update = std::env::args().any(|a| a == "--after-update");
+    // From Explorer's right-click menu: hand the file or folder to whichever Charon window opens (or is open).
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, flag, path, ..] = &args[..] {
+        if flag == "--hash" || flag == "--move" {
+            app::post_request(&flag[2..], path);
+        }
+    }
     if !testing && !after_update && charon_core::focus_running_instance() {
         return;
     }

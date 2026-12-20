@@ -9,6 +9,7 @@ pub mod drives;
 pub mod dupes;
 pub mod epic;
 pub mod fsutil;
+pub mod hash;
 pub mod health;
 pub mod install;
 pub mod mover;
