@@ -198,6 +198,15 @@ impl CharonApp {
                                         *o = i > 0;
                                     }
                                     cx.notify();
+                                })))
+                                .child(Button::new(SharedString::from(format!("dup-new-{gi}"))).xsmall().ghost().label("Keep newest").on_click(cx.listener(move |this, _, _, cx| {
+                                    let (g, on) = &mut this.dupes.groups[gi];
+                                    let modified = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+                                    let newest = (0..g.files.len()).max_by_key(|&i| modified(&g.files[i])).unwrap_or(0);
+                                    for (i, o) in on.iter_mut().enumerate() {
+                                        *o = i != newest;
+                                    }
+                                    cx.notify();
                                 }))),
                         )
                         .children(rows)

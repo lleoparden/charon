@@ -768,6 +768,12 @@ impl CharonApp {
         if self.moves.is_empty() {
             return div().py_8().text_color(cx.theme().muted_foreground).child("Nothing moved yet. Pick a program or game and press Move.").into_any_element();
         }
+        let freed: u64 = self.moves.iter().filter(|r| drives::letter_of(&r.source) != drives::letter_of(&r.dest)).map(|r| r.bytes).sum();
+        let summary = div().text_sm().text_color(cx.theme().muted_foreground).child(format!(
+            "{} moved · {} freed on the drives they came from",
+            if self.moves.len() == 1 { "1 thing".to_string() } else { format!("{} things", self.moves.len()) },
+            fmt_size(freed)
+        ));
         let busy = self.busy();
         let needs_admin = !self.admin;
         let rows: Vec<Div> = self
@@ -822,7 +828,7 @@ impl CharonApp {
                 self.row(icon, r.name.clone(), format!("{}  →  {}", r.source.display(), r.dest.display()), status, actions, cx)
             })
             .collect();
-        div().id("moved-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)).into_any_element()
+        v_flex().flex_1().min_h_0().gap_3().child(summary).child(div().id("moved-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows))).into_any_element()
     }
 
     fn job_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {

@@ -76,3 +76,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P27b. Analyzer Largest files: name filter (GUI-tested).
 - [x] P28. Uninstaller measures install folders when the registry has no size (sort by size is right now).
 - [x] P29. Health: restart pending / many startup programs / big Recycle Bin. Cleanup: Empty folders. Tweaks: Game Mode, mouse accel, Sticky Keys, clock seconds. v0.8.0.
+- [x] P30. Moved: freed-space summary. Duplicates: Keep newest (GUI-tested).
