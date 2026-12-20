@@ -12,6 +12,7 @@ pub(super) enum Tab {
     Folders,
     Files,
     Types,
+    Suggestions,
 }
 
 pub(super) struct Running {
@@ -89,6 +90,7 @@ impl CharonApp {
             a.running = None;
             a.expanded = HashSet::from([0]);
             a.focus = 0;
+            a.tab = if analyzer::suggestions(&scan).is_empty() { Tab::Folders } else { Tab::Suggestions };
             a.scan = Some(Arc::new(scan));
             self.rebuild_visible();
         }
@@ -275,6 +277,7 @@ impl CharonApp {
         };
         let tabs = h_flex()
             .gap_1()
+            .child(tab_button("tab-sugg", "Suggestions", Tab::Suggestions, cx))
             .child(tab_button("tab-folders", "Folders", Tab::Folders, cx))
             .child(tab_button("tab-files", "Largest files", Tab::Files, cx))
             .child(tab_button("tab-types", "File types", Tab::Types, cx))
@@ -290,6 +293,7 @@ impl CharonApp {
                 .into_any_element(),
             Tab::Files => self.largest_files(scan.clone(), cx),
             Tab::Types => self.file_types(scan.clone(), cx),
+            Tab::Suggestions => self.suggestions_view(scan.clone(), cx),
         };
         v_flex().flex_1().min_h_0().gap_3().child(tabs).child(content).into_any_element()
     }
@@ -570,5 +574,76 @@ impl CharonApp {
             })
             .collect();
         div().id("file-types").flex_1().min_h_0().overflow_y_scroll().child(v_flex().children(rows)).into_any_element()
+    }
+}
+
+impl CharonApp {
+    fn suggestions_view(&mut self, scan: Arc<Scan>, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let list = analyzer::suggestions(&scan);
+        if list.is_empty() {
+            return div().py_8().text_color(theme.muted_foreground).child("Nothing stands out here. Look through Folders and Largest files for anything you don't need.").into_any_element();
+        }
+        let total: u64 = list.iter().map(|s| s.size).sum();
+        let rows: Vec<Div> = list
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let (icon, action): (IconName, AnyElement) = match s.advice {
+                    analyzer::Advice::Move => {
+                        let (id, path) = (s.node, s.path.clone());
+                        let target = self.target.filter(|t| charon_core::drives::letter_of(&path) != Some(*t));
+                        (
+                            IconName::ArrowLeftRight,
+                            Button::new(SharedString::from(format!("sg-{i}")))
+                                .small()
+                                .primary()
+                                .label(match target { Some(t) => format!("Move to {t}:"), None => "Move".into() })
+                                .disabled(target.is_none() || !self.admin || self.busy())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.analyzer.pending_move = Some((id, path.clone()));
+                                    this.offer_folder_move(path.clone(), window, cx)
+                                }))
+                                .into_any_element(),
+                        )
+                    }
+                    analyzer::Advice::Clean => (
+                        IconName::Sparkles,
+                        Button::new(SharedString::from(format!("sg-{i}"))).small().outline().label("Open Cleanup").on_click(cx.listener(|this, _, _, cx| {
+                            this.page = Page::Cleanup;
+                            cx.notify();
+                        })).into_any_element(),
+                    ),
+                    analyzer::Advice::Tip => (IconName::Info, div().into_any_element()),
+                };
+                // Like `row`, but the advice wraps: for tips it's the whole point.
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .px_4()
+                    .py_3()
+                    .rounded(theme.radius_lg)
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(Icon::new(icon).text_color(theme.muted_foreground))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().font_weight(FontWeight::MEDIUM).child(s.title.clone()))
+                            .child(div().truncate().text_xs().text_color(theme.muted_foreground).child(s.path.display().to_string()))
+                            .child(div().text_xs().child(s.text.clone())),
+                    )
+                    .child(div().text_sm().text_color(theme.muted_foreground).child(fmt_size(s.size)))
+                    .child(action)
+            })
+            .collect();
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .gap_3()
+            .child(div().text_sm().text_color(theme.muted_foreground).child(format!("{} could be freed here. Moves keep everything working through a link.", fmt_size(total))))
+            .child(div().id("suggestions").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)))
+            .into_any_element()
     }
 }

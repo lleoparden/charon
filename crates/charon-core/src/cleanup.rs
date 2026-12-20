@@ -114,8 +114,8 @@ pub fn targets() -> Vec<Target> {
         t(
             "dev",
             "Developer caches",
-            "Download caches of npm, pip, Yarn and Go. They download again when needed.",
-            vec![local.join("npm-cache"), local.join(r"pip\Cache"), local.join(r"Yarn\Cache"), local.join("go-build")],
+            "Download caches of npm, pip, uv, Yarn and Go. They download again when needed.",
+            vec![local.join("npm-cache"), local.join(r"pip\Cache"), local.join(r"uv\cache"), local.join(r"Yarn\Cache"), local.join("go-build")],
             Duration::ZERO,
             false,
             false,

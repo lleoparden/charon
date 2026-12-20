@@ -48,7 +48,11 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P15 (GUI-tested on C:\CharonTest\Models). Move ANY folder (picker on Programs page + "Move to other drive" in analyzer tree), guard scan::can_move. User's C: is mostly Users (ollama ~60 GB, docker 22 GB).
 - [x] P16. Programs list also includes %LOCALAPPDATA%\Programs (per-user installs)
 - [x] P17. Moved page: Fix link + Forget for broken records (GUI-tested)
-- [ ] P18. Maybe: move user folders (Documents/Downloads/...) via SHSetKnownFolderPath
+- [-] P18. SKIPPED: user folders are small here (Videos 3 GB). Big stuff is .ollama 93 GB, AppData\Local 134 GB (Docker 24, NVIDIA DXCache 23, WSL 5).
+- [-] WSL mover SKIPPED: `wsl --manage X --move` (non-admin) moved the vhdx but left the registry pointing at C: (E_ACCESSDENIED).
+  Test distro cleaned up. Needs `wsl --shutdown` first too. Tip text instead.
+- [x] uv cache added to developer caches.
+- [ ] P20. Analyzer "Suggestions" tab: known big movable/cleanable folders + tips (Docker, WSL, Steam)
 - [ ] P19+. Keep researching
 
 ## Notes / log

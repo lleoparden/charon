@@ -230,6 +230,74 @@ pub fn scan(root: &Path, progress: &ScanProgress, cancel: &AtomicBool) -> Scan {
     Scan { root: root.to_path_buf(), nodes, largest, types, unreadable: ctx.unreadable.load(Ordering::Relaxed), cancelled: cancel.load(Ordering::Relaxed) }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Advice {
+    /// Charon can move it to another drive.
+    Move,
+    /// It's a cache: the Cleanup page clears it.
+    Clean,
+    /// Something else should move it; the text says how.
+    Tip,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suggestion {
+    pub node: u32,
+    pub path: PathBuf,
+    pub size: u64,
+    pub advice: Advice,
+    pub title: String,
+    pub text: String,
+}
+
+const GB: u64 = 1024 * 1024 * 1024;
+
+/// Big folders in a scan that are worth moving or cleaning, biggest first.
+pub fn suggestions(s: &Scan) -> Vec<Suggestion> {
+    let env = |v: &str| std::env::var_os(v).map(PathBuf::from);
+    let (home, local) = (env("USERPROFILE").unwrap_or_default(), env("LOCALAPPDATA").unwrap_or_default());
+    let pf86 = env("ProgramFiles(x86)").unwrap_or_default();
+    let known: Vec<(PathBuf, Advice, &str, &str)> = vec![
+        (home.join(".ollama"), Advice::Move, "Ollama AI models", "Move them to a bigger drive. Ollama keeps working through the link (close Ollama first)."),
+        (home.join(r".cache\huggingface"), Advice::Move, "Hugging Face AI models", "Downloaded models and datasets. Move them to another drive."),
+        (home.join(r".cache\lm-studio"), Advice::Move, "LM Studio models", "Move them to another drive."),
+        (home.join("curseforge"), Advice::Move, "CurseForge / Minecraft", "Mod packs and worlds. Move the folder; close CurseForge first."),
+        (home.join(r".gradle\caches"), Advice::Clean, "Gradle cache", "Rebuilt on the next build. Delete it from the analyzer if you don't need it."),
+        (home.join(r".nuget\packages"), Advice::Move, "NuGet packages", "Developer packages; safe to move."),
+        (home.join(r".cargo\registry"), Advice::Move, "Rust crates", "Downloaded Rust packages; safe to move."),
+        (home.join(".rustup"), Advice::Move, "Rust toolchains", "Safe to move; close editors and terminals first."),
+        (local.join(r"NVIDIA\DXCache"), Advice::Clean, "NVIDIA shader cache", "Clean it on the Cleanup page (Graphics shader caches). Games rebuild it."),
+        (local.join(r"AMD\DxCache"), Advice::Clean, "AMD shader cache", "Clean it on the Cleanup page (Graphics shader caches)."),
+        (local.join(r"Docker\wsl"), Advice::Tip, "Docker's disk", "Move it in Docker Desktop: Settings › Resources › Advanced › Disk image location."),
+        (local.join("wsl"), Advice::Tip, "Linux (WSL) disks", "In a terminal run as admin: wsl --shutdown, then wsl --manage <name> --move <new folder>."),
+        (local.join(r"Temp"), Advice::Clean, "Temporary files", "Clean them on the Cleanup page."),
+        (pf86.join(r"Steam\steamapps"), Advice::Tip, "Steam games", "Use Steam: Settings › Storage, pick a game and Move, so Steam keeps track of it."),
+    ];
+    let mut out: Vec<Suggestion> = Vec::new();
+    let mut taken: Vec<PathBuf> = Vec::new();
+    for (path, advice, title, text) in known {
+        if let Some(id) = s.find(&path) {
+            let size = s.nodes[id as usize].size;
+            if size >= GB {
+                taken.push(path.clone());
+                out.push(Suggestion { node: id, path, size, advice, title: title.into(), text: text.into() });
+            }
+        }
+    }
+    // Any other big folder right in the user's profile (not the standard ones).
+    if let Some(hid) = s.find(&home) {
+        for &c in &s.nodes[hid as usize].children {
+            let n = &s.nodes[c as usize];
+            let p = home.join(&n.name);
+            if n.size >= 5 * GB && !taken.iter().any(|t| crate::fsutil::is_within(t, &p)) && crate::scan::can_move(&p).is_ok() {
+                out.push(Suggestion { node: c, path: p, size: n.size, advice: Advice::Move, title: n.name.clone(), text: "A big folder in your user folder. Move it if you don't need it on C:.".into() });
+            }
+        }
+    }
+    out.sort_by(|a, b| b.size.cmp(&a.size));
+    out
+}
+
 /// A rectangle as (x, y, width, height).
 pub type Rect = (f32, f32, f32, f32);
 
@@ -334,6 +402,17 @@ mod tests {
         s.forget_file(&r.join("top.txt"), 10);
         assert_eq!((s.nodes[0].size, s.nodes[0].own_bytes), (1020, 0));
         assert!(s.find(&t.path().join("elsewhere")).is_none());
+    }
+
+    #[test]
+    fn suggestions_find_known_big_folders() {
+        // Read-only: a real scan of the user folder; only checks the result is sane.
+        let home = PathBuf::from(std::env::var("USERPROFILE").unwrap());
+        let s = scan(&home, &ScanProgress::default(), &AtomicBool::new(false));
+        let sug = suggestions(&s);
+        assert!(sug.windows(2).all(|w| w[0].size >= w[1].size));
+        assert!(sug.iter().all(|x| x.size >= GB && crate::fsutil::is_within(&x.path, &home)));
+        assert!(sug.iter().filter(|x| x.advice == Advice::Move).all(|x| crate::scan::can_move(&x.path).is_ok()), "{sug:#?}");
     }
 
     #[test]
