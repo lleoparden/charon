@@ -535,7 +535,7 @@ mod tests {
         fs::create_dir_all(local.join("Unrelated")).unwrap();
         fs::create_dir_all(local.join("Temp")).unwrap();
         // registry: a private test branch under HKCU
-        let base = format!(r"Software\CharonUnitTest{}", std::process::id());
+        let base = format!(r"Software\CharonUnitTest{}U", std::process::id());
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         hkcu.create_subkey(format!(r"{base}\Charon Dummy App")).unwrap();
         hkcu.create_subkey(format!(r"{base}\CharonTestCo\Charon Dummy App")).unwrap();

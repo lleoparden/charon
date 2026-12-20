@@ -113,7 +113,7 @@ mod tests {
 
     #[test]
     fn lists_and_toggles_like_task_manager() {
-        let base = format!(r"Software\CharonUnitTest{}", std::process::id());
+        let base = format!(r"Software\CharonUnitTest{}S", std::process::id());
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let (run, _) = hkcu.create_subkey(format!(r"{base}\Run")).unwrap();
         run.set_value("Charon Dummy Startup", &r#""C:\CharonTest\dummy.exe" --tray"#).unwrap();

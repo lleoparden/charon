@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn tweaks_turn_on_and_back_off() {
-        let base = format!(r"Software\CharonUnitTest{}\Tweaks", std::process::id());
+        let base = format!(r"Software\CharonUnitTest{}T\Tweaks", std::process::id());
         let ts = test_tweaks(&base);
         for t in &ts {
             assert!(!t.is_on(), "{} starts off", t.id);
