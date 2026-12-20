@@ -26,6 +26,7 @@ mod health_page;
 mod startup_page;
 mod updates_page;
 mod tweaks_page;
+mod dupes_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -39,6 +40,7 @@ enum Page {
     Startup,
     Updates,
     Tweaks,
+    Dupes,
     About,
 }
 
@@ -118,6 +120,7 @@ pub struct CharonApp {
     startup: startup_page::Startup,
     updates: updates_page::Updates,
     tweaks: tweaks_page::Tweaks,
+    dupes: dupes_page::Dupes,
     _ticker: Task<()>,
 }
 
@@ -197,6 +200,7 @@ impl CharonApp {
             startup: Default::default(),
             updates: Default::default(),
             tweaks: Default::default(),
+            dupes: Default::default(),
             _ticker: ticker,
         };
         app.refresh();
@@ -222,7 +226,7 @@ impl CharonApp {
             self.refresh();
             alert(window, cx, "Charon fixed an unfinished move", notes.join("\n"));
         }
-        let scanning = self.poll_scan() | self.poll_review() | self.poll_health();
+        let scanning = self.poll_scan() | self.poll_review() | self.poll_health() | self.poll_dupes();
         if dirty || finished || scanning || !notes.is_empty() {
             cx.notify();
         }
@@ -508,6 +512,7 @@ impl CharonApp {
                     self.nav_item("Epic Games", IconName::Gamepad2, Page::Games, cx),
                     self.nav_item("Moved", IconName::ArrowLeftRight, Page::Moved, cx),
                     self.nav_item("Disk Analyzer", IconName::ChartPie, Page::Analyzer, cx),
+                    self.nav_item("Duplicates", IconName::Copy, Page::Dupes, cx),
                     self.nav_item("Cleanup", IconName::Sparkles, Page::Cleanup, cx),
                 ])),
             )
@@ -750,6 +755,7 @@ impl Render for CharonApp {
             Page::Startup => ("Startup", "Programs that start with Windows. Fewer of them means a faster start and more free memory."),
             Page::Updates => ("Updates", "Apps with newer versions, found by winget. Update one, or all at once."),
             Page::Tweaks => ("Tweaks", "Small Windows settings that make it calmer and quicker. Each one can be switched back."),
+            Page::Dupes => ("Duplicates", "Identical files in more than one place. Keep one copy, send the rest to the Recycle Bin."),
             Page::About => ("About Charon", "How moving works, and what Charon won't touch."),
         };
         let content: AnyElement = match self.page {
@@ -763,6 +769,7 @@ impl Render for CharonApp {
             Page::Startup => self.startup_page(cx),
             Page::Updates => self.updates_page(cx),
             Page::Tweaks => self.tweaks_page(cx),
+            Page::Dupes => self.dupes_page(cx),
             Page::About => self.about(cx).into_any_element(),
         };
         let show_picker = matches!(self.page, Page::Programs | Page::Games) || (self.page == Page::Moved && !self.moves.is_empty());

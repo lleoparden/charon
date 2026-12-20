@@ -43,7 +43,7 @@ fn block_color(i: usize) -> Hsla {
     hsla(HUES[i % HUES.len()], 0.55, 0.42, 1.0)
 }
 
-pub(super) fn show_in_explorer(path: &Path) {
+pub(crate) fn show_in_explorer(path: &Path) {
     let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", path.display())).spawn();
 }
 

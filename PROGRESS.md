@@ -39,7 +39,7 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P8. Cleanup extras: hibernation file (6.2 GB here) + DISM component cleanup (admin, never run in tests). Windows.old skipped (TrustedInstaller-owned).
 - [x] P9. Updates page: winget table parsed by column position (any language). Test mode disables Update buttons.
 - [x] P10. Tweaks page: 11 HKCU tweaks + power plan. Test mode uses HKCU\Software\CharonTestTweaks.
-- [ ] P11. Analyzer: Recycle from analyzer; duplicate file finder
+- [x] P11. Analyzer Recycle (analyzer::can_delete guard, GUI-tested on C:\CharonTest\DeleteMe) + Duplicates page (blake3, hard links ignored, GUI-tested on C:\CharonTest\Dupes)
 - [ ] P12+. Keep researching (settings/theme, scheduled cleanup, export report...)
 
 ## Notes / log

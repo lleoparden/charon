@@ -1,0 +1,233 @@
+//! Duplicates page: find identical files, pick which copies go to the Recycle Bin.
+
+use super::*;
+use charon_core::dupes::{self, DupProgress, Group};
+use gpui_kit::component::checkbox::Checkbox;
+use std::time::Instant;
+
+pub(super) struct Running {
+    root: PathBuf,
+    progress: Arc<DupProgress>,
+    cancel: Arc<AtomicBool>,
+    slot: Arc<Mutex<Option<Vec<Group>>>>,
+    started: Instant,
+}
+
+#[derive(Default)]
+pub(super) struct Dupes {
+    running: Option<Running>,
+    root: Option<PathBuf>,
+    groups: Vec<(Group, Vec<bool>)>,
+}
+
+const MIN_SIZE: u64 = 1024 * 1024;
+
+impl CharonApp {
+    fn start_dupes(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        if self.dupes.running.is_some() {
+            return;
+        }
+        let (progress, cancel, slot) = (Arc::new(DupProgress::default()), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
+        {
+            let (root, progress, cancel, slot) = (root.clone(), progress.clone(), cancel.clone(), slot.clone());
+            std::thread::spawn(move || {
+                let g = dupes::find(&root, MIN_SIZE, &progress, &cancel);
+                *slot.lock().unwrap() = Some(g);
+            });
+        }
+        self.dupes.running = Some(Running { root, progress, cancel, slot, started: Instant::now() });
+        cx.notify();
+    }
+
+    /// Ticker hook: picks up finished results. Returns true while work is going on.
+    pub(super) fn poll_dupes(&mut self) -> bool {
+        let Some(run) = &self.dupes.running else { return false };
+        let done = run.slot.lock().unwrap().take();
+        let root = run.root.clone();
+        if let Some(groups) = done {
+            self.dupes.root = Some(root);
+            self.dupes.groups = groups.into_iter().map(|g| {
+                let n = g.files.len();
+                (g, vec![false; n])
+            }).collect();
+            self.dupes.running = None;
+        }
+        true
+    }
+
+    fn pick_dupes_folder(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Search".into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(p))) = paths.await {
+                if let Some(p) = p.into_iter().next() {
+                    let _ = this.update(cx, |app, cx| app.start_dupes(p, cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn chosen_dupes(&self) -> Vec<(PathBuf, u64)> {
+        self.dupes.groups.iter().flat_map(|(g, on)| g.files.iter().zip(on).filter(|(_, o)| **o).map(|(f, _)| (f.clone(), g.size))).collect()
+    }
+
+    fn confirm_recycle_dupes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((g, _)) = self.dupes.groups.iter().find(|(_, on)| on.iter().all(|o| *o)) {
+            let name = g.files[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            alert(window, cx, "Keep at least one copy", format!("Every copy of {name} is ticked. Untick the one you want to keep."));
+            return;
+        }
+        let chosen = self.chosen_dupes();
+        if chosen.is_empty() {
+            return;
+        }
+        let bytes: u64 = chosen.iter().map(|c| c.1).sum();
+        let title: SharedString = format!("Move {} copies to the Recycle Bin?", chosen.len()).into();
+        let desc: SharedString = format!("{} of duplicate files go to the Recycle Bin, so you can restore them. One copy of each file stays where it is.", fmt_size(bytes)).into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, chosen) = (entity.clone(), chosen.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("Move to Recycle Bin").show_cancel(true).on_ok(move |_, window, cx| {
+                let paths: Vec<PathBuf> = chosen.iter().map(|c| c.0.clone()).collect();
+                match charon_core::uninstall::recycle(&paths) {
+                    Ok(()) => {
+                        let _ = entity.update(cx, |this, cx| {
+                            for (g, on) in &mut this.dupes.groups {
+                                let keep: Vec<(PathBuf, bool)> = g.files.drain(..).zip(on.drain(..)).filter(|(_, o)| !o).collect();
+                                g.files = keep.iter().map(|k| k.0.clone()).collect();
+                                *on = vec![false; g.files.len()];
+                            }
+                            this.dupes.groups.retain(|(g, _)| g.files.len() > 1);
+                            cx.notify();
+                        });
+                    }
+                    Err(e) => alert(window, cx, "Couldn't delete them", format!("{e:#}")),
+                }
+                true
+            })
+        });
+    }
+
+    pub(super) fn dupes_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let running = self.dupes.running.is_some();
+        let mut top = h_flex().gap_2().items_center().flex_wrap().child(div().text_sm().text_color(theme.muted_foreground).child("Search"));
+        let mut places: Vec<(String, PathBuf)> = Vec::new();
+        if let Some(t) = test_root() {
+            places.push(("Test folder".into(), t.parent().unwrap_or(&t).to_path_buf()));
+        } else if let Some(home) = std::env::var_os("USERPROFILE") {
+            places.push(("Your files".into(), PathBuf::from(home)));
+        }
+        places.extend(self.drives.iter().map(|d| (format!("{}:", d.letter), PathBuf::from(format!("{}:\\", d.letter)))));
+        for (i, (label, path)) in places.into_iter().enumerate() {
+            top = top.child(
+                Button::new(SharedString::from(format!("dup-place-{i}")))
+                    .small()
+                    .outline()
+                    .icon(Icon::new(if i == 0 { IconName::User } else { IconName::HardDrive }))
+                    .label(label)
+                    .disabled(running)
+                    .on_click(cx.listener(move |this, _, _, cx| this.start_dupes(path.clone(), cx))),
+            );
+        }
+        top = top.child(Button::new("dup-folder").small().ghost().icon(Icon::new(IconName::FolderOpen)).label("Folder…").disabled(running).on_click(cx.listener(|this, _, _, cx| this.pick_dupes_folder(cx))));
+
+        let body: AnyElement = if let Some(run) = &self.dupes.running {
+            let (listed, done, total) = (run.progress.listed.load(Ordering::Relaxed), run.progress.compared.load(Ordering::Relaxed), run.progress.to_compare.load(Ordering::Relaxed));
+            let cancel = run.cancel.clone();
+            let text = if total == 0 { format!("Listing files… {listed} so far") } else { format!("Comparing {done} of {total}") };
+            v_flex()
+                .gap_2()
+                .p_4()
+                .rounded(theme.radius_lg)
+                .border_1()
+                .border_color(theme.primary)
+                .child(h_flex().gap_3().child(div().flex_1().font_weight(FontWeight::MEDIUM).child(format!("Looking for duplicates in {}", run.root.display()))).child(Button::new("dup-stop").small().ghost().label("Stop").on_click(move |_, _, _| cancel.store(true, Ordering::Relaxed))))
+                .child(if total == 0 { Progress::new("dup-p").loading(true) } else { Progress::new("dup-p").value(done as f32 * 100. / total as f32) })
+                .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{text} · {:.0} s", run.started.elapsed().as_secs_f32())))
+                .into_any_element()
+        } else if self.dupes.root.is_none() {
+            div()
+                .py_8()
+                .text_color(theme.muted_foreground)
+                .child("Pick where to look. Charon compares files of 1 MB or more by their contents, not their names. Windows, program folders and AppData are skipped.")
+                .into_any_element()
+        } else if self.dupes.groups.is_empty() {
+            div().py_8().text_color(theme.muted_foreground).child("No duplicates found.").into_any_element()
+        } else {
+            let wasted: u64 = self.dupes.groups.iter().map(|(g, _)| g.wasted()).sum();
+            let cards: Vec<AnyElement> = self
+                .dupes
+                .groups
+                .iter()
+                .enumerate()
+                .take(300)
+                .map(|(gi, (g, on))| {
+                    let rows: Vec<AnyElement> = g
+                        .files
+                        .iter()
+                        .enumerate()
+                        .map(|(fi, f)| {
+                            let path = f.clone();
+                            h_flex()
+                                .gap_3()
+                                .items_center()
+                                .child(Checkbox::new(SharedString::from(format!("dup-{gi}-{fi}"))).checked(on[fi]).on_change(cx.listener(move |this, v: &bool, _, cx| {
+                                    this.dupes.groups[gi].1[fi] = *v;
+                                    cx.notify();
+                                })))
+                                .child(div().flex_1().min_w_0().truncate().text_sm().child(f.display().to_string()))
+                                .child(Button::new(SharedString::from(format!("dup-open-{gi}-{fi}"))).xsmall().ghost().icon(Icon::new(IconName::ExternalLink)).tooltip("Show in Explorer").on_click(move |_, _, _| analyzer_page::show_in_explorer(&path)))
+                                .into_any_element()
+                        })
+                        .collect();
+                    v_flex()
+                        .gap_1()
+                        .p_3()
+                        .rounded(theme.radius_lg)
+                        .border_1()
+                        .border_color(theme.border)
+                        .child(
+                            h_flex()
+                                .gap_3()
+                                .items_center()
+                                .child(div().flex_1().text_sm().font_weight(FontWeight::MEDIUM).child(format!("{} copies · {} each · {} extra", g.files.len(), fmt_size(g.size), fmt_size(g.wasted()))))
+                                .child(Button::new(SharedString::from(format!("dup-keep-{gi}"))).xsmall().ghost().label("Keep the first").on_click(cx.listener(move |this, _, _, cx| {
+                                    let on = &mut this.dupes.groups[gi].1;
+                                    for (i, o) in on.iter_mut().enumerate() {
+                                        *o = i > 0;
+                                    }
+                                    cx.notify();
+                                }))),
+                        )
+                        .children(rows)
+                        .into_any_element()
+                })
+                .collect();
+            let chosen = self.chosen_dupes();
+            let chosen_bytes: u64 = chosen.iter().map(|c| c.1).sum();
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .gap_3()
+                .child(div().text_sm().text_color(theme.muted_foreground).child(format!(
+                    "{} · {} could be freed",
+                    if self.dupes.groups.len() == 1 { "1 file has copies".to_string() } else { format!("{} files have copies", self.dupes.groups.len()) },
+                    fmt_size(wasted)
+                )))
+                .child(div().id("dup-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().children(cards)))
+                .child(
+                    h_flex().pb_4().child(
+                        Button::new("dup-recycle")
+                            .primary()
+                            .icon(Icon::new(IconName::Trash))
+                            .label(format!("Move {} to Recycle Bin ({})", chosen.len(), fmt_size(chosen_bytes)))
+                            .disabled(chosen.is_empty() || self.busy())
+                            .on_click(cx.listener(|this, _, window, cx| this.confirm_recycle_dupes(window, cx))),
+                    ),
+                )
+                .into_any_element()
+        };
+        v_flex().flex_1().min_h_0().gap_4().child(top).child(body).into_any_element()
+    }
+}
