@@ -741,7 +741,7 @@ impl CharonApp {
         let busy = self.busy();
         let target = self.target;
         let needs_admin = !self.admin;
-        let rows: Vec<Div> = sorted
+        let rows: Vec<AnyElement> = sorted
             .into_iter()
             .map(|(item, size)| {
                 let same_drive = target.is_some() && drives::letter_of(&item.path) == target;
@@ -766,7 +766,7 @@ impl CharonApp {
                     .tooltip(tooltip)
                     .disabled(busy || target.is_none() || same_drive || needs_admin)
                     .on_click(cx.listener(move |this, _, window, cx| this.confirm_move(it.clone(), window, cx)));
-                self.row(icon.clone(), item.name.clone(), subtitle, size_text, button, cx)
+                path_menu(self.row(icon.clone(), item.name.clone(), subtitle, size_text, button, cx), item.path.clone())
             })
             .collect();
         let shown = rows.len();
@@ -791,7 +791,7 @@ impl CharonApp {
         ));
         let busy = self.busy();
         let needs_admin = !self.admin;
-        let rows: Vec<Div> = self
+        let rows: Vec<AnyElement> = self
             .moves
             .iter()
             .map(|r| {
@@ -840,7 +840,8 @@ impl CharonApp {
                     Button::new(SharedString::from(format!("forget-{}", r.source.display()))).small().ghost().label("Forget").on_click(cx.listener(move |this, _, window, cx| this.confirm_forget(rec.clone(), window, cx)))
                 });
                 let actions = h_flex().gap_2().children(fix).children(forget).when(!broken, |d| d.children(relocate).child(back));
-                self.row(icon, r.name.clone(), format!("{}  →  {}", r.source.display(), r.dest.display()), status, actions, cx)
+                // The real files are at the destination.
+                path_menu(self.row(icon, r.name.clone(), format!("{}  →  {}", r.source.display(), r.dest.display()), status, actions, cx), r.dest.clone())
             })
             .collect();
         v_flex().flex_1().min_h_0().gap_3().child(summary).child(div().id("moved-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows))).into_any_element()
@@ -1034,4 +1035,18 @@ fn last_auto_clean() -> Option<String> {
         d => format!("{d} days ago"),
     };
     Some(format!("Last run {ago}: freed {}", fmt_size(freed)))
+}
+
+/// Right-click menu for anything that shows a file or folder: open its location or copy its path.
+pub(crate) fn path_menu<E>(el: E, path: PathBuf) -> AnyElement
+where
+    E: gpui_kit::component::menu::ContextMenuExt + IntoElement + 'static,
+{
+    use gpui_kit::component::menu::PopupMenuItem;
+    el.context_menu(move |m, _, _| {
+        let (open, copy) = (path.clone(), path.clone());
+        m.item(PopupMenuItem::new("Open file location").icon(IconName::FolderOpen).on_click(move |_, _, _| analyzer_page::show_in_explorer(&open)))
+            .item(PopupMenuItem::new("Copy path").icon(IconName::Copy).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.display().to_string()))))
+    })
+    .into_any_element()
 }

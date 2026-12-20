@@ -114,7 +114,8 @@ impl CharonApp {
             .map(|(i, it)| {
                 let locked = it.machine_wide && !self.admin;
                 let item = it.clone();
-                h_flex()
+                let menu_exe = charon_core::uninstall::split_command(&it.command).map(|(exe, _)| PathBuf::from(exe)).filter(|p| p.exists());
+                let row = h_flex()
                     .w_full()
                     .gap_3()
                     .items_center()
@@ -143,7 +144,11 @@ impl CharonApp {
                             .disabled(locked)
                             .on_change(cx.listener(move |this, v: &bool, _, cx| this.toggle_startup(item.clone(), *v, cx))),
                     )
-                    .into_any_element()
+                    ;
+                match menu_exe {
+                    Some(p) => path_menu(row, p),
+                    None => row.into_any_element(),
+                }
             })
             .collect();
         v_flex()

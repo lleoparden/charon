@@ -394,7 +394,13 @@ impl CharonApp {
                         }
                         cx.notify();
                     })))
-                    .child(self.row(IconName::Package, app.name.clone(), sub.join("  ·  "), size, actions, cx).flex_1().min_w_0())
+                    .child({
+                        let row = self.row(IconName::Package, app.name.clone(), sub.join("  ·  "), size, actions, cx).flex_1().min_w_0();
+                        match app.location.clone().filter(|l| l.is_dir()) {
+                            Some(p) => div().flex_1().min_w_0().child(path_menu(row, p)).into_any_element(),
+                            None => row.into_any_element(),
+                        }
+                    })
             })
             .collect();
         let picked = self.uninstaller.selected.len();

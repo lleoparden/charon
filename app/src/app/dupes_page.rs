@@ -181,7 +181,7 @@ impl CharonApp {
                         .enumerate()
                         .map(|(fi, f)| {
                             let path = f.clone();
-                            h_flex()
+                            path_menu(h_flex()
                                 .gap_3()
                                 .items_center()
                                 .child(Checkbox::new(SharedString::from(format!("dup-{gi}-{fi}"))).checked(on[fi]).on_change(cx.listener(move |this, v: &bool, _, cx| {
@@ -190,7 +190,7 @@ impl CharonApp {
                                 })))
                                 .child(div().flex_1().min_w_0().truncate().text_sm().child(f.display().to_string()))
                                 .child(Button::new(SharedString::from(format!("dup-open-{gi}-{fi}"))).xsmall().ghost().icon(Icon::new(IconName::ExternalLink)).tooltip("Show in Explorer").on_click(move |_, _, _| analyzer_page::show_in_explorer(&path)))
-                                .into_any_element()
+                                , f.clone())
                         })
                         .collect();
                     v_flex()

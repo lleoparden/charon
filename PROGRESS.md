@@ -94,3 +94,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P45. Install apps: search all of winget (Enter), Install per result (id validated: Publisher.Name chars only). GUI-tested search; install locked in test mode.
 - [x] P46. Install apps: 'Save my app list' (winget export, winget source) + 'Install from a list' (reads Charon/winget export JSON, ids validated, Store skipped). Unit-tested parser; GUI not clicked (user was using the PC).
 - [x] P47. Cleanup: Game launcher caches (Epic webcache*, Battle.net, Ubisoft http caches). Safety test passes.
+- [x] P48. Right-click menu (Open file location / Copy path) on Programs, Epic, Moved (dest), Analyzer tree + largest files, Duplicates, Startup (if exe exists), Uninstaller (if install folder). Built; GUI not clicked (user active).

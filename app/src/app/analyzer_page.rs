@@ -380,7 +380,8 @@ impl CharonApp {
                 let focused = self.analyzer.focus == id;
                 let has_kids = !n.children.is_empty();
                 let path = scan.path_of(id);
-                h_flex()
+                let menu_path = path.clone();
+                path_menu(h_flex()
                     .id(SharedString::from(format!("node-{id}")))
                     .w_full()
                     .h(px(30.))
@@ -463,7 +464,7 @@ impl CharonApp {
                                 })),
                         )
                     })
-                    .into_any_element()
+                    , menu_path)
             })
             .collect()
     }
@@ -604,7 +605,8 @@ impl CharonApp {
                         let name = f.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         let folder = f.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
                         let path = f.path.clone();
-                        h_flex()
+                        let menu_path = path.clone();
+                        path_menu(h_flex()
                             .w_full()
                             .h(px(44.))
                             .px_2()
@@ -649,7 +651,7 @@ impl CharonApp {
                                         .on_click(cx.listener(move |this, _, window, cx| this.confirm_recycle(path.clone(), f.size, None, window, cx))),
                                 )
                             }))
-                            .into_any_element()
+                            , menu_path)
                     })
                     .collect()
             }),
