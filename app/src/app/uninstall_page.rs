@@ -7,7 +7,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 pub(super) struct Review {
-    app: InstalledApp,
+    title: String,
     items: Vec<(Leftover, bool)>,
     /// Leftovers of a program that is still installed (no uninstall ran or it was cancelled).
     still_installed: bool,
@@ -27,6 +27,8 @@ pub(super) struct Uninstaller {
     /// Store apps; None while PowerShell lists them.
     store: Arc<Mutex<Option<Result<Vec<StoreApp>, String>>>>,
     store_started: bool,
+    /// Programs ticked for a batch uninstall (by registry key).
+    selected: std::collections::HashSet<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,6 +65,7 @@ impl Uninstaller {
             sort: Sort::Name,
             store: Default::default(),
             store_started: false,
+            selected: Default::default(),
         }
     }
 }
@@ -81,7 +84,7 @@ fn scan_review(app: InstalledApp, include_entry: bool) -> Review {
     let others = installed();
     let still_installed = app.key.exists();
     let items = uninstall::find_leftovers(&app, &Roots::system(), include_entry, &others).into_iter().map(|l| (l, true)).collect();
-    Review { app, items, still_installed }
+    Review { title: app.name.clone(), items, still_installed }
 }
 
 impl CharonApp {
@@ -113,43 +116,95 @@ impl CharonApp {
             let (entity, app) = (entity.clone(), app.clone());
             a.title(title.clone()).description(desc.clone()).ok_text("Uninstall").show_cancel(true).on_ok(move |_, _, cx| {
                 let app = app.clone();
-                let _ = entity.update(cx, |this, cx| this.start_uninstall(app, cx));
+                let _ = entity.update(cx, |this, cx| this.start_uninstall(vec![app], cx));
                 true
             })
         });
     }
 
-    fn start_uninstall(&mut self, app: InstalledApp, cx: &mut Context<Self>) {
+    /// Runs each program's uninstaller in turn, then shows all leftovers in one review.
+    /// Cancel stops waiting for the current one and starts no more.
+    fn start_uninstall(&mut self, apps: Vec<InstalledApp>, cx: &mut Context<Self>) {
         let incoming = self.uninstaller.incoming.clone();
-        let title = format!("Uninstalling {}", app.name);
+        let title = if apps.len() == 1 { format!("Uninstalling {}", apps[0].name) } else { format!("Uninstalling {} programs", apps.len()) };
         self.start_job(title, "Couldn't uninstall it", cx, move |report, cancel| {
-            report(-1., "Waiting for the uninstaller…".into(), true);
-            let mut child = uninstall::run_uninstaller(&app)?;
-            // Many uninstallers relaunch themselves and exit at once, so also wait
-            // (up to 30 minutes) for the program's entry to disappear.
-            let start = std::time::Instant::now();
-            let mut exited = false;
-            while start.elapsed().as_secs() < 1800 && !cancel.load(Ordering::Relaxed) {
-                if !exited {
-                    exited = child.try_wait().ok().flatten().is_some();
-                }
-                if exited && !app.key.exists() {
+            let mut done: Vec<InstalledApp> = Vec::new();
+            for (i, app) in apps.iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(500));
-                let text = if exited { "Waiting for the uninstaller to finish… (press Cancel if you closed it)" } else { "Waiting for the uninstaller…" };
-                report(-1., text.into(), true);
+                let step = if apps.len() > 1 { format!(" ({} of {})", i + 1, apps.len()) } else { String::new() };
+                report(-1., format!("Waiting for {}'s uninstaller…{step}", app.name), true);
+                let mut child = match uninstall::run_uninstaller(app) {
+                    Ok(c) => c,
+                    Err(e) if apps.len() > 1 => {
+                        report(-1., format!("{e:#}"), true);
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                };
+                // Many uninstallers relaunch themselves and exit at once, so also wait
+                // (up to 30 minutes) for the program's entry to disappear.
+                let start = std::time::Instant::now();
+                let mut exited = false;
+                while start.elapsed().as_secs() < 1800 && !cancel.load(Ordering::Relaxed) {
+                    if !exited {
+                        exited = child.try_wait().ok().flatten().is_some();
+                    }
+                    if exited && !app.key.exists() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                    let text = if exited { format!("Waiting for {} to finish uninstalling…{step} (press Cancel if you closed it)", app.name) } else { format!("Waiting for {}'s uninstaller…{step}", app.name) };
+                    report(-1., text, true);
+                }
+                done.push(app.clone());
             }
             report(100., "Looking for leftovers…".into(), false);
-            let review = scan_review(app.clone(), true);
-            let (n, still) = (review.items.len(), review.still_installed);
-            *incoming.lock().unwrap() = Some(review);
-            let body = match (still, n) {
-                (true, _) => format!("{} still seems to be installed (its uninstaller may have been cancelled). Review what Charon found before removing anything.", app.name),
-                (false, 0) => format!("{} is gone and left nothing behind.", app.name),
-                (false, n) => format!("{} is gone. Charon found {n} leftovers. Review them, then press Remove selected.", app.name),
+            let mut items = Vec::new();
+            let mut still: Vec<String> = Vec::new();
+            for app in &done {
+                let r = scan_review(app.clone(), true);
+                if r.still_installed {
+                    still.push(app.name.clone());
+                }
+                items.extend(r.items);
+            }
+            let n = items.len();
+            let names = done.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
+            let title = if done.len() == 1 { done[0].name.clone() } else { format!("{} programs", done.len()) };
+            *incoming.lock().unwrap() = Some(Review { title, items, still_installed: !still.is_empty() });
+            let body = match (still.is_empty(), n) {
+                (false, _) => format!("{} still seem to be installed (an uninstaller may have been cancelled). Review what Charon found before removing anything.", still.join(", ")),
+                (true, 0) => format!("{names}: gone, and nothing left behind."),
+                (true, n) => format!("{names}: gone. Charon found {n} leftovers. Review them, then press Remove selected."),
             };
             Ok(Done { title: "Uninstall finished".into(), body })
+        });
+    }
+
+    fn confirm_uninstall_many(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let apps: Vec<InstalledApp> = self.uninstaller.apps.iter().filter(|a| self.uninstaller.selected.contains(&a.key.display())).cloned().collect();
+        if apps.is_empty() {
+            return;
+        }
+        let title: SharedString = format!("Uninstall {} programs?", apps.len()).into();
+        let desc: SharedString = format!(
+            "{}\n\nCharon starts each program's own uninstaller, one after another. Follow their steps. Then it shows everything they left behind in one list.",
+            apps.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
+        )
+        .into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, apps) = (entity.clone(), apps.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("Uninstall all").show_cancel(true).on_ok(move |_, _, cx| {
+                let apps = apps.clone();
+                let _ = entity.update(cx, |this, cx| {
+                    this.uninstaller.selected.clear();
+                    this.start_uninstall(apps, cx)
+                });
+                true
+            })
         });
     }
 
@@ -295,9 +350,23 @@ impl CharonApp {
                             .disabled(busy || needs_admin)
                             .on_click(cx.listener(move |this, _, window, cx| this.confirm_uninstall(a2.clone(), window, cx))),
                     );
-                self.row(IconName::Package, app.name.clone(), sub.join("  ·  "), size, actions, cx)
+                let ticked = self.uninstaller.selected.contains(&id);
+                let key = id.clone();
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(Checkbox::new(SharedString::from(format!("sel-{id}"))).checked(ticked).disabled(busy).on_change(cx.listener(move |this, v: &bool, _, cx| {
+                        if *v {
+                            this.uninstaller.selected.insert(key.clone());
+                        } else {
+                            this.uninstaller.selected.remove(&key);
+                        }
+                        cx.notify();
+                    })))
+                    .child(self.row(IconName::Package, app.name.clone(), sub.join("  ·  "), size, actions, cx).flex_1().min_w_0())
             })
             .collect();
+        let picked = self.uninstaller.selected.len();
         v_flex()
             .flex_1()
             .min_h_0()
@@ -309,6 +378,17 @@ impl CharonApp {
                     .items_center()
                     .child(div().w(px(320.)).child(Input::new(&self.uninstaller.search).prefix(Icon::new(IconName::Search).small()).cleanable(true)))
                     .child(div().text_sm().text_color(theme.muted_foreground).child(format!("{count} apps")))
+                    .when(picked > 0, |d| {
+                        d.child(
+                            Button::new("un-many")
+                                .small()
+                                .primary()
+                                .icon(Icon::new(IconName::Trash))
+                                .label(format!("Uninstall {picked} selected"))
+                                .disabled(busy || needs_admin)
+                                .on_click(cx.listener(|this, _, window, cx| this.confirm_uninstall_many(window, cx))),
+                        )
+                    })
                     .child(div().flex_1())
                     .child(sorts),
             )
@@ -393,7 +473,7 @@ impl CharonApp {
         let r = self.uninstaller.review.as_ref().unwrap();
         let chosen = r.items.iter().filter(|(_, on)| *on).count();
         let bytes: u64 = r.items.iter().filter(|(_, on)| *on).map(|(l, _)| l.bytes).sum();
-        let mut head = v_flex().gap_1().child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(format!("Leftovers of {}", r.app.name)));
+        let mut head = v_flex().gap_1().child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(format!("Leftovers of {}", r.title)));
         if r.still_installed {
             head = head.child(self.banner(IconName::TriangleAlert, "This program still seems to be installed. Removing its files will stop it from working.", cx));
         }

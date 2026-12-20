@@ -69,3 +69,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P22 (GUI-tested). Analyzer: 'grew since last scan' per folder (save top-level sizes per drive in %ProgramData%\Charon\scans)
 - [ ] P23. Ideas: batch uninstall (quiet uninstall strings), CPU temps as admin, CLI mode for scheduled cleanup
 - [x] P24. Weekly automatic cleanup: charon.exe --auto-clean (safe default-on folder targets only, log in ProgramData\Charon\autoclean.log) + Settings switch creating Task 'Charon weekly cleanup' (GUI-tested, removed after).
+- [x] P25. Batch uninstall: tick programs, uninstallers run one after another, one combined leftover review (GUI-tested with 2 dummy apps, scratchpad\make-dummy-named.ps1).
