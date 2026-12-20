@@ -68,3 +68,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P21. Startup: Task Scheduler logon/boot tasks (non-Microsoft) with on/off (GUI-tested on 'Charon Dummy Task', removed after).
 - [x] P22 (GUI-tested). Analyzer: 'grew since last scan' per folder (save top-level sizes per drive in %ProgramData%\Charon\scans)
 - [ ] P23. Ideas: batch uninstall (quiet uninstall strings), CPU temps as admin, CLI mode for scheduled cleanup
+- [x] P24. Weekly automatic cleanup: charon.exe --auto-clean (safe default-on folder targets only, log in ProgramData\Charon\autoclean.log) + Settings switch creating Task 'Charon weekly cleanup' (GUI-tested, removed after).

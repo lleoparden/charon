@@ -292,6 +292,67 @@ pub fn clean(t: &Target, cancel: &AtomicBool) -> CleanResult {
     res
 }
 
+/// What the weekly automatic cleanup may touch: only folder caches that are ticked
+/// by default (never the Recycle Bin, hibernation or DISM), and only those this
+/// account can clean.
+pub fn auto_targets(all: Vec<Target>, admin: bool) -> Vec<Target> {
+    all.into_iter().filter(|t| t.default_on && matches!(t.kind, Kind::Folders(_)) && (admin || !t.admin)).collect()
+}
+
+/// Runs a cleanup without any window and appends one line to `log`.
+pub fn run_auto(targets: &[Target], log: &Path) -> CleanResult {
+    let cancel = AtomicBool::new(false);
+    let mut total = CleanResult::default();
+    for t in targets {
+        let r = clean(t, &cancel);
+        total.freed += r.freed;
+        total.files += r.files;
+        total.skipped += r.skipped;
+    }
+    if let Some(d) = log.parent() {
+        let _ = fs::create_dir_all(d);
+    }
+    let line = format!("{} freed {} bytes, {} files, {} kept\n", crate::store::now_secs(), total.freed, total.files, total.skipped);
+    use std::io::Write;
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(log) {
+        let _ = f.write_all(line.as_bytes());
+    }
+    total
+}
+
+pub const AUTO_TASK: &str = "Charon weekly cleanup";
+
+fn ps(script: &str) -> anyhow::Result<std::process::Output> {
+    use std::os::windows::process::CommandExt;
+    Ok(std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", script]).creation_flags(0x0800_0000).output()?)
+}
+
+pub fn auto_clean_scheduled() -> bool {
+    ps(&format!("if (Get-ScheduledTask -TaskName '{AUTO_TASK}' -ErrorAction SilentlyContinue) {{ 'yes' }}")).is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("yes"))
+}
+
+/// Turns the weekly cleanup on (a Task Scheduler task for this user, Sundays at noon) or off.
+pub fn schedule_auto_clean(on: bool, exe: &Path) -> anyhow::Result<()> {
+    let script = if on {
+        let exe = exe.to_string_lossy().replace('\'', "''");
+        format!(
+            "$a = New-ScheduledTaskAction -Execute '{exe}' -Argument '--auto-clean'; $t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 12pm; $s = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnBatteries; Register-ScheduledTask -TaskName '{AUTO_TASK}' -Action $a -Trigger $t -Settings $s -Description 'Cleans temp files and caches once a week (Charon).' -Force -ErrorAction Stop | Out-Null"
+        )
+    } else {
+        format!("Unregister-ScheduledTask -TaskName '{AUTO_TASK}' -Confirm:$false -ErrorAction SilentlyContinue")
+    };
+    let out = ps(&script)?;
+    if !out.status.success() {
+        anyhow::bail!("Task Scheduler said no: {}", String::from_utf8_lossy(&out.stderr).lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim());
+    }
+    Ok(())
+}
+
+/// `%ProgramData%\Charon\autoclean.log`
+pub fn auto_log() -> PathBuf {
+    env("ProgramData").unwrap_or_else(|| PathBuf::from(r"C:\ProgramData")).join(r"Charon\autoclean.log")
+}
+
 /// A target pointing at test folders, for the CHARON_TEST_ROOT switch and tests.
 pub fn test_targets(root: &Path) -> Vec<Target> {
     let dirs = |names: &[&str]| names.iter().map(|n| root.join(n)).collect::<Vec<_>>();
@@ -345,6 +406,21 @@ mod tests {
         assert!(outside.join("keep.txt").exists(), "links are never followed");
         let lm = fs::symlink_metadata(root.join("CacheA").join("link"));
         assert!(lm.is_ok(), "and never deleted: {lm:?} skipped={}", r1.skipped);
+    }
+
+    #[test]
+    fn auto_clean_only_safe_targets() {
+        let auto = auto_targets(targets(), true);
+        assert!(auto.iter().all(|t| t.default_on && matches!(t.kind, Kind::Folders(_))));
+        assert!(!auto.iter().any(|t| matches!(t.id, "recycle" | "hibernation" | "components")));
+        assert!(auto_targets(targets(), false).iter().all(|t| !t.admin));
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir_all(t.path().join("CacheA")).unwrap();
+        fs::write(t.path().join("CacheA/x"), vec![0u8; 300]).unwrap();
+        let log = t.path().join("log/auto.log");
+        let r = run_auto(&auto_targets(test_targets(t.path()), false), &log);
+        assert_eq!(r.freed, 300);
+        assert!(fs::read_to_string(&log).unwrap().contains("freed 300 bytes"));
     }
 
     #[test]

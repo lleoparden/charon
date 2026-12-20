@@ -113,6 +113,8 @@ pub struct CharonApp {
     epic_running: bool,
     shared: Arc<Mutex<Shared>>,
     store: Arc<Store>,
+    auto_clean: Arc<Mutex<Option<bool>>>,
+    auto_clean_checking: Arc<AtomicBool>,
     analyzer: analyzer_page::Analyzer,
     uninstaller: uninstall_page::Uninstaller,
     cleanup: cleanup_page::Cleanup,
@@ -220,6 +222,8 @@ impl CharonApp {
             epic_running: false,
             shared,
             store,
+            auto_clean: Default::default(),
+            auto_clean_checking: Default::default(),
             analyzer: Default::default(),
             uninstaller: uninstall_page::Uninstaller::new(window, cx),
             cleanup: Default::default(),
@@ -848,11 +852,39 @@ impl CharonApp {
                 cx.notify();
             }))
         });
+        let auto = *self.auto_clean.lock().unwrap();
+        if auto.is_none() && !self.auto_clean_checking.swap(true, Ordering::Relaxed) {
+            let (slot, shared) = (self.auto_clean.clone(), self.shared.clone());
+            std::thread::spawn(move || {
+                *slot.lock().unwrap() = Some(charon_core::cleanup::auto_clean_scheduled());
+                shared.lock().unwrap().dirty = true;
+            });
+        }
+        let auto_switch = gpui_kit::component::switch::Switch::new("auto-clean").checked(auto == Some(true)).disabled(auto.is_none()).on_change(cx.listener(|this, v: &bool, window, cx| {
+            let exe = std::env::current_exe().unwrap_or_default();
+            match charon_core::cleanup::schedule_auto_clean(*v, &exe) {
+                Ok(()) => *this.auto_clean.lock().unwrap() = Some(*v),
+                Err(e) => alert(window, cx, "Couldn't change the schedule", format!("{e:#}")),
+            }
+            cx.notify();
+        }));
         v_flex()
             .gap_3()
             .max_w(px(640.))
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Appearance"))
             .child(h_flex().gap_2().children(theme_buttons))
+            .child(div().h(px(8.)))
+            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Automatic cleanup"))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(v_flex().flex_1().min_w_0().child(div().text_sm().child("Clean junk every Sunday")).child(div().text_xs().text_color(muted).child(format!(
+                        "Temp files and caches that are ticked by default on the Cleanup page. Never the Recycle Bin or system settings. Log: {}",
+                        charon_core::cleanup::auto_log().display()
+                    ))))
+                    .child(auto_switch),
+            )
             .child(div().h(px(8.)))
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("How Charon works"))
             .child(p("Charon moves a program's folder to another drive, then leaves a link (a Windows junction) at the old place. Windows, shortcuts, updaters and uninstallers keep using the old path, and the link sends them to the new drive. The space is freed on C:."))

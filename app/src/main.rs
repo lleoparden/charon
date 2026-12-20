@@ -5,6 +5,16 @@ mod app;
 use gpui_kit::*;
 
 fn main() {
+    // Weekly cleanup from Task Scheduler: no window, no admin prompt.
+    if std::env::args().any(|a| a == "--auto-clean") {
+        use charon_core::cleanup;
+        let all = match std::env::var_os("CHARON_TEST_ROOT") {
+            Some(r) => cleanup::test_targets(&std::path::PathBuf::from(r).with_file_name("Caches")),
+            None => cleanup::targets(),
+        };
+        cleanup::run_auto(&cleanup::auto_targets(all, charon_core::is_admin()), &cleanup::auto_log());
+        return;
+    }
     // Moving Program Files needs admin. GPUI already embeds an "asInvoker" manifest,
     // so ask for elevation by relaunching; if the user declines, run with a warning.
     if !charon_core::is_admin() && std::env::var_os("CHARON_TEST_ROOT").is_none() && charon_core::relaunch_as_admin() {
