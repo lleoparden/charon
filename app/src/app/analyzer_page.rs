@@ -527,7 +527,27 @@ impl CharonApp {
             .gap_3()
             .items_center()
             .child(div().w(px(320.)).child(gpui_kit::component::input::Input::new(&self.file_filter).prefix(Icon::new(IconName::Search).small()).cleanable(true)))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("{count} files · {}", fmt_size(shown))));
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("{count} files · {}", fmt_size(shown))))
+            .child(Button::new("export-largest").small().ghost().icon(Icon::new(IconName::Download)).label("Export CSV").on_click(cx.listener({
+                let matches = matches.clone();
+                move |this, _, _, cx| {
+                    let Some(scan) = this.analyzer.scan.clone() else { return };
+                    // Path, size in bytes; quotes doubled so names with commas stay in one cell.
+                    let mut csv = String::from("Path,Bytes\n");
+                    for &i in matches.iter() {
+                        let f = &scan.largest[i];
+                        csv.push_str(&format!("\"{}\",{}\n", f.path.display().to_string().replace('"', "\"\""), f.size));
+                    }
+                    let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join("Documents");
+                    let target = cx.prompt_for_new_path(&home, Some("largest-files.csv"));
+                    cx.spawn(async move |_, _| {
+                        if let Ok(Ok(Some(p))) = target.await {
+                            let _ = std::fs::write(p, csv);
+                        }
+                    })
+                    .detach();
+                }
+            })));
         let list = uniform_list(
             "largest-files",
             count,
@@ -565,14 +585,16 @@ impl CharonApp {
                                     .tooltip("Show in Explorer")
                                     .on_click(move |_, _, _| show_in_explorer(&path))
                             })
-                            .child(
-                                Button::new(SharedString::from(format!("lfdel-{i}")))
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(Icon::new(IconName::Trash))
-                                    .tooltip("Move to Recycle Bin")
-                                    .on_click(cx.listener(move |this, _, window, cx| this.confirm_recycle(path.clone(), f.size, None, window, cx))),
-                            )
+                            .child(div().w(px(22.)).when(charon_core::analyzer::can_delete(&path), |d| {
+                                d.child(
+                                    Button::new(SharedString::from(format!("lfdel-{i}")))
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(Icon::new(IconName::Trash))
+                                        .tooltip("Move to Recycle Bin")
+                                        .on_click(cx.listener(move |this, _, window, cx| this.confirm_recycle(path.clone(), f.size, None, window, cx))),
+                                )
+                            }))
                             .into_any_element()
                     })
                     .collect()

@@ -81,3 +81,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P32. Show in Explorer buttons: Uninstaller (install folder), Startup (program file).
 - [x] P33. Tweaks: Start Recommended tips, Copilot button, Task View button.
 - [x] P34. Settings: Open Charon's records / Open registry backups buttons.
+- [x] P35. Programs filter, Updates ignore list (%APPDATA%\Charon\ignored-updates.txt), Windows log files cleanup (admin), Largest files CSV export, trash hidden for protected files in Largest files.
