@@ -40,7 +40,8 @@ impl CharonApp {
 
     fn chosen_bytes(&self) -> u64 {
         let sizes = self.cleanup.sizes.lock().unwrap();
-        self.cleanup.chosen.iter().zip(sizes.iter()).filter(|(on, _)| **on).filter_map(|(_, s)| *s).sum()
+        let t = &self.cleanup.targets;
+        self.cleanup.chosen.iter().zip(sizes.iter()).enumerate().filter(|(i, (on, _))| **on && t.get(*i).is_some_and(bytes_target)).filter_map(|(_, (_, s))| *s).sum()
     }
 
     fn confirm_clean(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -94,7 +95,7 @@ impl CharonApp {
         let busy = self.busy();
         let sizes = self.cleanup.sizes.lock().unwrap().clone();
         let measuring = sizes.iter().any(|s| s.is_none());
-        let total: u64 = sizes.iter().flatten().sum();
+        let total: u64 = sizes.iter().zip(&self.cleanup.targets).filter(|(_, t)| bytes_target(t)).filter_map(|(s, _)| *s).sum();
         let rows: Vec<AnyElement> = self
             .cleanup
             .targets
@@ -106,6 +107,7 @@ impl CharonApp {
                 let size = match sizes.get(i).copied().flatten() {
                     _ if locked => "needs admin".to_string(),
                     _ if t.kind == cleanup::Kind::ComponentStore => "size varies".to_string(),
+                    Some(n) if matches!(t.kind, cleanup::Kind::EmptyFolders(_)) => if n == 1 { "1 folder".into() } else { format!("{n} folders") },
                     Some(b) => fmt_size(b),
                     None => "measuring…".into(),
                 };
@@ -159,7 +161,7 @@ impl CharonApp {
                         .primary()
                         .icon(Icon::new(IconName::Sparkles))
                         .label(format!("Clean {}", fmt_size(chosen)))
-                        .disabled(busy || chosen == 0)
+                        .disabled(busy || !self.cleanup.chosen.iter().any(|c| *c))
                         .on_click(cx.listener(|this, _, window, cx| this.confirm_clean(window, cx))),
                 ),
             )
@@ -172,4 +174,9 @@ impl CharonApp {
             self.measure_junk();
         }
     }
+}
+
+/// Targets whose measure is bytes (Empty folders counts folders instead).
+fn bytes_target(t: &Target) -> bool {
+    !matches!(t.kind, cleanup::Kind::EmptyFolders(_))
 }

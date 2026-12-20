@@ -23,6 +23,51 @@ pub enum Kind {
     ComponentStore,
     /// The user's own files not changed for a while: these go to the Recycle Bin.
     OldFiles(PathBuf),
+    /// Empty folder trees in the user's folder (to the Recycle Bin). `measure` counts folders.
+    EmptyFolders(PathBuf),
+}
+
+/// Topmost empty folders under `home`: no files anywhere inside, no links.
+/// Skips AppData, dot-folders (tools keep settings there) and never lists `home`'s
+/// own children (Documents, Downloads... stay even when empty).
+pub fn empty_dirs(home: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, top: bool, out: &mut Vec<PathBuf>) -> bool {
+        let Ok(rd) = fs::read_dir(dir) else { return false };
+        let mut empty = true;
+        let mut kids = Vec::new();
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            let Ok(m) = fs::symlink_metadata(e.path()) else {
+                empty = false;
+                continue;
+            };
+            if m.is_dir() && !m.file_type().is_symlink() && !name.starts_with('.') && name != "appdata" {
+                let p = e.path();
+                if walk(&p, false, out) {
+                    kids.push(p);
+                } else {
+                    empty = false;
+                }
+            } else {
+                empty = false; // a file, a link, or a skipped folder
+            }
+        }
+        // Only the topmost empty folder of a tree is listed.
+        if !empty || top {
+            out.extend(kids);
+        }
+        empty && !top
+    }
+    let mut out = Vec::new();
+    if let Ok(rd) = fs::read_dir(home) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) && !name.starts_with('.') && name != "appdata" {
+                walk(&e.path(), true, &mut out);
+            }
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug)]
@@ -129,6 +174,15 @@ pub fn targets() -> Vec<Target> {
             about: "Files in your Downloads folder you haven't changed in 3 months. They go to the Recycle Bin, so you can still get them back.",
             kind: Kind::OldFiles(env("USERPROFILE").unwrap_or_default().join("Downloads")),
             keep_newer_than: Duration::from_secs(90 * 86400),
+            admin: false,
+            default_on: false,
+        },
+        Target {
+            id: "empty-folders",
+            name: "Empty folders",
+            about: "Folders in your user folder with nothing inside (AppData and settings folders are skipped). They go to the Recycle Bin.",
+            kind: Kind::EmptyFolders(env("USERPROFILE").unwrap_or_default()),
+            keep_newer_than: Duration::ZERO,
             admin: false,
             default_on: false,
         },
@@ -241,6 +295,7 @@ pub fn measure(t: &Target) -> u64 {
         // Measuring takes DISM a minute; the real number comes from cleaning.
         Kind::ComponentStore => 0,
         Kind::OldFiles(dir) => old_files(dir, SystemTime::now() - t.keep_newer_than).iter().map(|f| f.1).sum(),
+        Kind::EmptyFolders(home) => empty_dirs(home).len() as u64,
         Kind::Folders(dirs) => dirs
             .iter()
             .filter(|d| safe_root(d))
@@ -315,6 +370,13 @@ pub fn clean(t: &Target, cancel: &AtomicBool) -> CleanResult {
         }
         Kind::Hibernation => res.freed = freed_by(|| run_quiet("powercfg.exe", &["/hibernate", "off"])),
         Kind::ComponentStore => res.freed = freed_by(|| run_quiet("Dism.exe", &["/Online", "/Cleanup-Image", "/StartComponentCleanup", "/Quiet"])),
+        Kind::EmptyFolders(home) => {
+            let dirs = empty_dirs(home);
+            match crate::uninstall::recycle(&dirs) {
+                Ok(()) => res.files = dirs.len() as u64,
+                Err(_) => res.skipped = dirs.len() as u64,
+            }
+        }
         Kind::OldFiles(dir) => {
             let files = old_files(dir, SystemTime::now() - t.keep_newer_than);
             let paths: Vec<PathBuf> = files.iter().map(|f| f.0.clone()).collect();
@@ -468,6 +530,26 @@ mod tests {
         assert_eq!((r.freed, r.files), (1000, 2));
         assert!(d.join("new.exe").exists() && !d.join("old.zip").exists());
         assert!(!auto_targets(targets(), true).iter().any(|t| matches!(t.kind, Kind::OldFiles(_))), "never automatic");
+    }
+
+    #[test]
+    fn empty_folders_topmost_only_and_safe() {
+        let t = tempfile::tempdir_in(std::env::var("LOCALAPPDATA").unwrap()).unwrap();
+        let h = t.path().join("home");
+        fs::create_dir_all(h.join("Documents/old/a/b")).unwrap(); // empty tree under a standard folder
+        fs::create_dir_all(h.join("Documents/keep")).unwrap();
+        fs::write(h.join("Documents/keep/f.txt"), b"x").unwrap();
+        fs::create_dir_all(h.join("Music")).unwrap(); // top-level, empty: stays
+        fs::create_dir_all(h.join(".ssh")).unwrap();
+        fs::create_dir_all(h.join("AppData/Local/Empty")).unwrap();
+        fs::create_dir_all(h.join("Projects/x/.git")).unwrap(); // has a dot folder: not empty
+        let d = empty_dirs(&h);
+        assert_eq!(d, vec![h.join("Documents").join("old")], "{d:#?}");
+        let target = Target { id: "e", name: "e", about: "e", kind: Kind::EmptyFolders(h.clone()), keep_newer_than: Duration::ZERO, admin: false, default_on: false };
+        assert_eq!(measure(&target), 1);
+        assert_eq!(clean(&target, &AtomicBool::new(false)).files, 1);
+        assert!(!h.join("Documents/old").exists() && h.join("Music").exists() && h.join(".ssh").exists() && h.join("AppData/Local/Empty").exists());
+        assert!(!auto_targets(targets(), true).iter().any(|t| matches!(t.kind, Kind::EmptyFolders(_))));
     }
 
     #[test]
