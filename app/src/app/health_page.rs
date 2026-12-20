@@ -222,9 +222,9 @@ impl CharonApp {
                     .gap_3()
                     .items_center()
                     .child(div().flex_1().min_w_0().truncate().text_sm().child(if g.pids.len() > 1 { format!("{} ({} processes)", g.name, g.pids.len()) } else { g.name.clone() }))
-                    .child(div().w(px(70.)).text_xs().text_right().text_color(theme.muted_foreground).child(format!("{:.0}% CPU", g.cpu)))
+                    .child(div().w(px(70.)).text_xs().text_right().text_color(theme.muted_foreground).child(format!("{:.1}% CPU", g.cpu)))
                     .child(div().w(px(80.)).text_sm().text_right().child(fmt_size(g.memory)))
-                    .child(div().w(px(84.)).flex().justify_end().when(!g.protected, |d| {
+                    .child(div().w(px(84.)).flex().justify_end().when(!g.protected && test_root().is_none(), |d| {
                         d.child(Button::new(SharedString::from(format!("end-{i}-{}", g.name))).xsmall().ghost().label("End task").on_click(cx.listener(move |this, _, window, cx| this.confirm_end(group.clone(), window, cx))))
                     })),
             );
@@ -239,7 +239,7 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(v_flex().flex_1().min_w_0().child(div().text_sm().child(t.name)).child(small(format!("{} Takes {}.", t.about, t.takes))))
+                    .child(v_flex().flex_1().min_w_0().child(div().text_sm().child(t.name)).child(div().text_xs().text_color(theme.muted_foreground).child(format!("{} Takes {}.", t.about, t.takes))))
                     .child(Button::new(SharedString::from(format!("repair-{}", t.id))).small().outline().label(if t.admin && !self.admin { "Needs admin" } else { "Run" }).disabled(locked || self.busy()).on_click(cx.listener(move |this, _, window, cx| this.confirm_repair(tool.clone(), window, cx)))),
             );
         }
