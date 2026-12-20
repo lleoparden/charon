@@ -5,6 +5,7 @@ use charon_core::analyzer::{self, Scan, ScanProgress};
 use std::collections::HashSet;
 use std::ops::Range;
 use std::time::Instant;
+use gpui_kit::component::checkbox::Checkbox;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum Tab {
@@ -38,6 +39,8 @@ pub(super) struct Analyzer {
     prev: Option<analyzer::History>,
     /// A folder being moved to another drive from the tree; forgotten once it's a link.
     pending_move: Option<(u32, PathBuf)>,
+    /// Largest-files rows ticked for recycling (by path).
+    picked: HashSet<PathBuf>,
 }
 
 const TREEMAP_ITEMS: usize = 60;
@@ -97,6 +100,7 @@ impl CharonApp {
             if !scan.cancelled {
                 let _ = analyzer::History::of(&scan, 4).save(&analyzer::history_dir(), &scan.root);
             }
+            a.picked.clear();
             a.scan = Some(Arc::new(scan));
             self.rebuild_visible();
         }
@@ -184,6 +188,41 @@ impl CharonApp {
                 self.rebuild_visible();
             }
         }
+    }
+
+    /// Recycles all ticked largest files at once and updates the totals.
+    fn confirm_recycle_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(scan) = self.analyzer.scan.clone() else { return };
+        let files: Vec<(PathBuf, u64)> = scan.largest.iter().filter(|f| self.analyzer.picked.contains(&f.path) && analyzer::can_delete(&f.path)).map(|f| (f.path.clone(), f.size)).collect();
+        if files.is_empty() {
+            return;
+        }
+        let total: u64 = files.iter().map(|f| f.1).sum();
+        let title: SharedString = format!("Move {} files to the Recycle Bin?", files.len()).into();
+        let desc: SharedString = format!("{} goes to the Recycle Bin, so you can restore it. Empty the Recycle Bin to get the space back.", fmt_size(total)).into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, files) = (entity.clone(), files.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("Move to Recycle Bin").show_cancel(true).on_ok(move |_, window, cx| {
+                let paths: Vec<PathBuf> = files.iter().map(|f| f.0.clone()).collect();
+                match charon_core::uninstall::recycle(&paths) {
+                    Ok(()) => {
+                        let _ = entity.update(cx, |this, cx| {
+                            if let Some(scan) = this.analyzer.scan.as_mut() {
+                                let scan = Arc::make_mut(scan);
+                                for (p, size) in &files {
+                                    scan.forget_file(p, *size);
+                                }
+                            }
+                            this.analyzer.picked.clear();
+                            cx.notify();
+                        });
+                    }
+                    Err(e) => alert(window, cx, "Couldn't delete them", format!("{e:#}")),
+                }
+                true
+            })
+        });
     }
 
     fn pick_folder_and_scan(&mut self, cx: &mut Context<Self>) {
@@ -528,6 +567,10 @@ impl CharonApp {
             .items_center()
             .child(div().w(px(320.)).child(gpui_kit::component::input::Input::new(&self.file_filter).prefix(Icon::new(IconName::Search).small()).cleanable(true)))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("{count} files · {}", fmt_size(shown))))
+            .when(!self.analyzer.picked.is_empty(), |d| {
+                let n = self.analyzer.picked.len();
+                d.child(Button::new("recycle-picked").small().primary().icon(Icon::new(IconName::Trash)).label(format!("Move {n} to Recycle Bin")).on_click(cx.listener(|this, _, window, cx| this.confirm_recycle_picked(window, cx))))
+            })
             .child(Button::new("export-largest").small().ghost().icon(Icon::new(IconName::Download)).label("Export CSV").on_click(cx.listener({
                 let matches = matches.clone();
                 move |this, _, _, cx| {
@@ -567,6 +610,17 @@ impl CharonApp {
                             .px_2()
                             .gap_3()
                             .items_center()
+                            .child(div().w(px(20.)).when(charon_core::analyzer::can_delete(&f.path), |d| {
+                                let p = f.path.clone();
+                                d.child(Checkbox::new(SharedString::from(format!("lfpick-{i}"))).checked(this.analyzer.picked.contains(&f.path)).on_change(cx.listener(move |this, v: &bool, _, cx| {
+                                    if *v {
+                                        this.analyzer.picked.insert(p.clone());
+                                    } else {
+                                        this.analyzer.picked.remove(&p);
+                                    }
+                                    cx.notify();
+                                })))
+                            }))
                             .child(Icon::new(IconName::File).text_color(theme.muted_foreground))
                             .child(
                                 v_flex()

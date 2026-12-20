@@ -83,3 +83,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P34. Settings: Open Charon's records / Open registry backups buttons.
 - [x] P35. Programs filter, Updates ignore list (%APPDATA%\Charon\ignored-updates.txt), Windows log files cleanup (admin), Largest files CSV export, trash hidden for protected files in Largest files.
 - [x] P36. Health top programs: Memory/CPU switch (GUI-tested). v0.11.0 released before it.
+- [x] P37. Largest files: tick several + 'Move N to Recycle Bin' (built; GUI batch path not clicked - picker automation failed; reuses tested recycle + forget_file).
