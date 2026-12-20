@@ -1,4 +1,4 @@
-//! Windows tweaks: small, reversible settings for the current user (no admin),
+//! Windows tweaks: small, reversible settings for the current user (a few are machine policies),
 //! plus the power plan. Each tweak writes known values; turning it off writes
 //! Windows' defaults back.
 
@@ -105,9 +105,17 @@ fn hkcu(path: &str) -> RegPath {
     RegPath::new(Hive::Hkcu, path)
 }
 
+/// A policy value: set when on, removed when off (Windows' default is "no policy").
+fn policy(hive: Hive, path: &str, name: &'static str, on: u32) -> RegSet {
+    RegSet { key: RegPath::new(hive, path), name, on: Val::Dword(on), off: Val::Absent }
+}
+
 fn dw(path: &str, name: &'static str, on: u32, off: u32) -> RegSet {
     RegSet { key: hkcu(path), name, on: Val::Dword(on), off: Val::Dword(off) }
 }
+
+/// Groups the "Debloat" button turns on in one go.
+pub const DEBLOAT_GROUPS: &[&str] = &["Ads and suggestions", "Privacy"];
 
 pub fn all() -> Vec<Tweak> {
     vec![
@@ -195,6 +203,70 @@ pub fn all() -> Vec<Tweak> {
         Tweak { id: "start-recommended", group: "Ads and suggestions", name: "No tips in Start's Recommended", about: "Start stops recommending apps and tips in its Recommended section.", sets: vec![dw(ADV, "Start_IrisRecommendations", 0, 1)], needs_explorer_restart: false },
         Tweak { id: "copilot-button", group: "Taskbar", name: "Hide the Copilot button", about: "Removes the Copilot button from the taskbar.", sets: vec![dw(ADV, "ShowCopilotButton", 0, 1)], needs_explorer_restart: false },
         Tweak { id: "taskview-button", group: "Taskbar", name: "Hide the Task View button", about: "Removes the Task View button from the taskbar (Win+Tab still works).", sets: vec![dw(ADV, "ShowTaskViewButton", 0, 1)], needs_explorer_restart: false },
+        Tweak {
+            id: "telemetry",
+            group: "Privacy",
+            name: "Send Microsoft as little diagnostic data as allowed",
+            about: "Windows sends only the required diagnostic data. Needs admin.",
+            sets: vec![policy(Hive::Hklm, r"Software\Policies\Microsoft\Windows\DataCollection", "AllowTelemetry", 0)],
+            needs_explorer_restart: false,
+        },
+        Tweak {
+            id: "activity",
+            group: "Privacy",
+            name: "No activity history",
+            about: "Windows stops keeping a history of the apps, files and sites you use. Needs admin.",
+            sets: vec![policy(Hive::Hklm, r"Software\Policies\Microsoft\Windows\System", "PublishUserActivities", 0), policy(Hive::Hklm, r"Software\Policies\Microsoft\Windows\System", "UploadUserActivities", 0)],
+            needs_explorer_restart: false,
+        },
+        Tweak {
+            id: "recall",
+            group: "Privacy",
+            name: "Turn off Recall snapshots",
+            about: "Copilot+ PCs stop saving snapshots of your screen.",
+            sets: vec![policy(Hive::Hkcu, r"Software\Policies\Microsoft\Windows\WindowsAI", "DisableAIDataAnalysis", 1)],
+            needs_explorer_restart: false,
+        },
+        Tweak {
+            id: "feedback",
+            group: "Privacy",
+            name: "No feedback prompts",
+            about: "Windows stops asking how you like it.",
+            sets: vec![RegSet { key: hkcu(r"Software\Microsoft\Siuf\Rules"), name: "NumberOfSIUFInPeriod", on: Val::Dword(0), off: Val::Absent }],
+            needs_explorer_restart: false,
+        },
+        Tweak {
+            id: "auto-apps",
+            group: "Ads and suggestions",
+            name: "No automatically installed apps",
+            about: "Windows stops quietly installing suggested apps and games (like Candy Crush).",
+            sets: vec![dw(CDM, "SilentInstalledAppsEnabled", 0, 1), dw(CDM, "PreInstalledAppsEnabled", 0, 1), dw(CDM, "OemPreInstalledAppsEnabled", 0, 1)],
+            needs_explorer_restart: false,
+        },
+        Tweak {
+            id: "settings-ads",
+            group: "Ads and suggestions",
+            name: "No suggestions in Settings",
+            about: "The Settings app stops suggesting content and Microsoft services.",
+            sets: vec![dw(CDM, "SubscribedContent-338393Enabled", 0, 1), dw(CDM, "SubscribedContent-353694Enabled", 0, 1), dw(CDM, "SubscribedContent-353696Enabled", 0, 1)],
+            needs_explorer_restart: false,
+        },
+        Tweak {
+            id: "widgets",
+            group: "Taskbar",
+            name: "Turn off Widgets",
+            about: "Removes the news and weather Widgets board and its taskbar button. Needs admin.",
+            sets: vec![policy(Hive::Hklm, r"Software\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 0)],
+            needs_explorer_restart: true,
+        },
+        Tweak {
+            id: "copilot",
+            group: "Taskbar",
+            name: "Turn off Copilot in Windows",
+            about: "Turns off the built-in Copilot sidebar (the Copilot app from the Store isn't removed).",
+            sets: vec![policy(Hive::Hkcu, r"Software\Policies\Microsoft\Windows\WindowsCopilot", "TurnOffWindowsCopilot", 1)],
+            needs_explorer_restart: true,
+        },
         Tweak { id: "clock-seconds", group: "Taskbar", name: "Seconds on the clock", about: "The taskbar clock shows seconds.", sets: vec![dw(ADV, "ShowSecondsInSystemClock", 1, 0)], needs_explorer_restart: false },
     ]
 }
@@ -280,9 +352,10 @@ mod tests {
     }
 
     #[test]
-    fn real_tweaks_only_touch_the_current_user() {
+    fn real_tweaks_only_touch_the_current_user_or_policies() {
         for t in all() {
-            assert!(t.sets.iter().all(|s| s.key.hive == Hive::Hkcu), "{}", t.id);
+            // Machine-wide changes only as policy values, which Windows documents and removing undoes.
+            assert!(t.sets.iter().all(|s| s.key.hive == Hive::Hkcu || (s.key.path.starts_with(r"Software\Policies\") && s.off == Val::Absent)), "{}", t.id);
             assert!(t.sets.iter().all(|s| s.off != Val::NoKey || s.key.path.contains("{86ca1aa0")), "{} may only delete its own key", t.id);
             let _ = t.is_on(); // read-only
         }
