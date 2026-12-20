@@ -21,6 +21,8 @@ pub enum Kind {
     Hibernation,
     /// Windows' own cleanup of superseded update files (DISM).
     ComponentStore,
+    /// The user's own files not changed for a while: these go to the Recycle Bin.
+    OldFiles(PathBuf),
 }
 
 #[derive(Clone, Debug)]
@@ -122,6 +124,15 @@ pub fn targets() -> Vec<Target> {
         ),
         Target { id: "recycle", name: "Recycle Bin", about: "Files you deleted. Emptying it removes them for good.", kind: Kind::RecycleBin, keep_newer_than: Duration::ZERO, admin: false, default_on: false },
         Target {
+            id: "old-downloads",
+            name: "Old downloads",
+            about: "Files in your Downloads folder you haven't changed in 3 months. They go to the Recycle Bin, so you can still get them back.",
+            kind: Kind::OldFiles(env("USERPROFILE").unwrap_or_default().join("Downloads")),
+            keep_newer_than: Duration::from_secs(90 * 86400),
+            admin: false,
+            default_on: false,
+        },
+        Target {
             id: "hibernation",
             name: "Hibernation file",
             about: "Turns off hibernation, which removes hiberfil.sys. Also turns off Fast Startup. To undo, run: powercfg /hibernate on",
@@ -201,6 +212,27 @@ fn empty_recycle_bin() -> bool {
     unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), std::ptr::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) == 0 }
 }
 
+/// Files under `dir` (not following links) last changed before `cutoff`.
+fn old_files(dir: &Path, cutoff: SystemTime) -> Vec<(PathBuf, u64)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let Ok(m) = fs::symlink_metadata(e.path()) else { continue };
+            if m.file_type().is_symlink() {
+                continue;
+            }
+            if m.is_dir() {
+                stack.push(e.path());
+            } else if m.modified().is_ok_and(|t| t < cutoff) && !e.file_name().eq_ignore_ascii_case("desktop.ini") {
+                out.push((e.path(), m.len()));
+            }
+        }
+    }
+    out
+}
+
 /// Bytes the target would free (read-only).
 pub fn measure(t: &Target) -> u64 {
     match &t.kind {
@@ -208,6 +240,7 @@ pub fn measure(t: &Target) -> u64 {
         Kind::Hibernation => hiberfil_size(),
         // Measuring takes DISM a minute; the real number comes from cleaning.
         Kind::ComponentStore => 0,
+        Kind::OldFiles(dir) => old_files(dir, SystemTime::now() - t.keep_newer_than).iter().map(|f| f.1).sum(),
         Kind::Folders(dirs) => dirs
             .iter()
             .filter(|d| safe_root(d))
@@ -282,6 +315,17 @@ pub fn clean(t: &Target, cancel: &AtomicBool) -> CleanResult {
         }
         Kind::Hibernation => res.freed = freed_by(|| run_quiet("powercfg.exe", &["/hibernate", "off"])),
         Kind::ComponentStore => res.freed = freed_by(|| run_quiet("Dism.exe", &["/Online", "/Cleanup-Image", "/StartComponentCleanup", "/Quiet"])),
+        Kind::OldFiles(dir) => {
+            let files = old_files(dir, SystemTime::now() - t.keep_newer_than);
+            let paths: Vec<PathBuf> = files.iter().map(|f| f.0.clone()).collect();
+            match crate::uninstall::recycle(&paths) {
+                Ok(()) => {
+                    res.freed = files.iter().map(|f| f.1).sum();
+                    res.files = files.len() as u64;
+                }
+                Err(_) => res.skipped = files.len() as u64,
+            }
+        }
         Kind::Folders(dirs) => {
             let cutoff = SystemTime::now() - t.keep_newer_than;
             for d in dirs.iter().filter(|d| safe_root(d)) {
@@ -406,6 +450,24 @@ mod tests {
         assert!(outside.join("keep.txt").exists(), "links are never followed");
         let lm = fs::symlink_metadata(root.join("CacheA").join("link"));
         assert!(lm.is_ok(), "and never deleted: {lm:?} skipped={}", r1.skipped);
+    }
+
+    #[test]
+    fn old_files_go_to_recycle_bin_only_when_old() {
+        let t = tempfile::tempdir_in(std::env::var("LOCALAPPDATA").unwrap()).unwrap();
+        let d = t.path().join("Downloads");
+        fs::create_dir_all(d.join("sub")).unwrap();
+        fs::write(d.join("old.zip"), vec![0u8; 700]).unwrap();
+        age(&d.join("old.zip"), 200);
+        fs::write(d.join("sub/old2.pdf"), vec![0u8; 300]).unwrap();
+        age(&d.join("sub/old2.pdf"), 120);
+        fs::write(d.join("new.exe"), vec![0u8; 50]).unwrap();
+        let target = Target { id: "x", name: "x", about: "x", kind: Kind::OldFiles(d.clone()), keep_newer_than: Duration::from_secs(90 * 86400), admin: false, default_on: false };
+        assert_eq!(measure(&target), 1000);
+        let r = clean(&target, &AtomicBool::new(false));
+        assert_eq!((r.freed, r.files), (1000, 2));
+        assert!(d.join("new.exe").exists() && !d.join("old.zip").exists());
+        assert!(!auto_targets(targets(), true).iter().any(|t| matches!(t.kind, Kind::OldFiles(_))), "never automatic");
     }
 
     #[test]

@@ -50,7 +50,9 @@ impl CharonApp {
         }
         let names = chosen.iter().map(|t| t.name).collect::<Vec<_>>().join(", ");
         let title: SharedString = format!("Clean {}?", fmt_size(self.chosen_bytes())).into();
-        let desc: SharedString = format!("Charon will permanently delete: {names}.\n\nFiles that are in use are skipped. Close your browsers first if browser caches are ticked.").into();
+        let recycles = chosen.iter().any(|t| matches!(t.kind, cleanup::Kind::OldFiles(_)));
+        let how = if recycles { "Caches and temp files are deleted for good; old downloads go to the Recycle Bin." } else { "These are deleted for good, which is what frees the space." };
+        let desc: SharedString = format!("Charon will clean: {names}.\n\n{how} Files that are in use are skipped. Close your browsers first if browser caches are ticked.").into();
         let entity = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |a, _, _| {
             let (entity, chosen) = (entity.clone(), chosen.clone());
