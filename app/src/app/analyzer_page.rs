@@ -669,7 +669,20 @@ impl CharonApp {
             .map(|(i, t)| {
                 let share = t.bytes as f32 / total as f32;
                 let ext = if t.ext.is_empty() { "(no extension)".to_string() } else { format!(".{}", t.ext) };
+                let query = if t.ext.is_empty() { String::new() } else { format!(".{}", t.ext) };
                 h_flex()
+                    .id(SharedString::from(format!("type-{i}")))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(theme.secondary.opacity(0.6)))
+                    .rounded(theme.radius)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        // Show just this type in Largest files.
+                        *this.file_query.lock().unwrap() = query.to_lowercase();
+                        let q = query.clone();
+                        this.file_filter.update(cx, |s, cx| s.set_value(q, window, cx));
+                        this.analyzer.tab = Tab::Files;
+                        cx.notify();
+                    }))
                     .h(px(30.))
                     .px_2()
                     .gap_3()
