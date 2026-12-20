@@ -66,5 +66,5 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 
 - LESSON: never Remove-Item -Recurse a test folder that may be a junction (PS 5.1). Check LinkType or use Charon's own Move back.
 - [x] P21. Startup: Task Scheduler logon/boot tasks (non-Microsoft) with on/off (GUI-tested on 'Charon Dummy Task', removed after).
-- [ ] P22. Analyzer: 'grew since last scan' per folder (save top-level sizes per drive in %ProgramData%\Charon\scans)
+- [x] P22 (GUI-tested). Analyzer: 'grew since last scan' per folder (save top-level sizes per drive in %ProgramData%\Charon\scans)
 - [ ] P23. Ideas: batch uninstall (quiet uninstall strings), CPU temps as admin, CLI mode for scheduled cleanup

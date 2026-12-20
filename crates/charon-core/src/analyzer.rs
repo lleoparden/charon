@@ -230,6 +230,54 @@ pub fn scan(root: &Path, progress: &ScanProgress, cancel: &AtomicBool) -> Scan {
     Scan { root: root.to_path_buf(), nodes, largest, types, unreadable: ctx.unreadable.load(Ordering::Relaxed), cancelled: cancel.load(Ordering::Relaxed) }
 }
 
+/// Folder sizes from an earlier scan of the same place, to show what grew.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct History {
+    /// Unix seconds.
+    pub when: u64,
+    /// Lower-case folder path -> bytes.
+    pub sizes: HashMap<String, u64>,
+}
+
+impl History {
+    /// The top `depth` levels of a scan (enough to see what grew, small on disk).
+    pub fn of(s: &Scan, depth: usize) -> Self {
+        let mut sizes = HashMap::new();
+        let mut stack = vec![(0u32, 0usize)];
+        while let Some((id, d)) = stack.pop() {
+            sizes.insert(s.path_of(id).to_string_lossy().to_lowercase(), s.nodes[id as usize].size);
+            if d < depth {
+                stack.extend(s.nodes[id as usize].children.iter().map(|&c| (c, d + 1)));
+            }
+        }
+        Self { when: crate::store::now_secs(), sizes }
+    }
+
+    /// Bytes gained (positive) or lost since this history, if the folder was recorded.
+    pub fn change(&self, path: &Path, now: u64) -> Option<i64> {
+        self.sizes.get(&path.to_string_lossy().to_lowercase()).map(|&then| now as i64 - then as i64)
+    }
+
+    fn file(dir: &Path, root: &Path) -> PathBuf {
+        let name: String = root.to_string_lossy().chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
+        dir.join(format!("{name}.json"))
+    }
+
+    pub fn load(dir: &Path, root: &Path) -> Option<Self> {
+        serde_json::from_slice(&fs::read(Self::file(dir, root)).ok()?).ok()
+    }
+
+    pub fn save(&self, dir: &Path, root: &Path) -> std::io::Result<()> {
+        fs::create_dir_all(dir)?;
+        fs::write(Self::file(dir, root), serde_json::to_vec(self).unwrap_or_default())
+    }
+}
+
+/// `%ProgramData%\Charon\scans`
+pub fn history_dir() -> PathBuf {
+    std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\ProgramData")).join(r"Charon\scans")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Advice {
     /// Charon can move it to another drive.
@@ -413,6 +461,24 @@ mod tests {
         assert!(sug.windows(2).all(|w| w[0].size >= w[1].size));
         assert!(sug.iter().all(|x| x.size >= GB && crate::fsutil::is_within(&x.path, &home)));
         assert!(sug.iter().filter(|x| x.advice == Advice::Move).all(|x| crate::scan::can_move(&x.path).is_ok()), "{sug:#?}");
+    }
+
+    #[test]
+    fn history_shows_what_grew() {
+        let t = tempfile::tempdir().unwrap();
+        let r = t.path().join("root");
+        fs::create_dir_all(r.join("a/b")).unwrap();
+        fs::write(r.join("a/b/f"), vec![0u8; 100]).unwrap();
+        let s1 = scan(&r, &ScanProgress::default(), &AtomicBool::new(false));
+        let hist_dir = t.path().join("hist");
+        History::of(&s1, 3).save(&hist_dir, &r).unwrap();
+        fs::write(r.join("a/b/g"), vec![0u8; 50]).unwrap();
+        let s2 = scan(&r, &ScanProgress::default(), &AtomicBool::new(false));
+        let prev = History::load(&hist_dir, &r).unwrap();
+        let b = s2.find(&r.join("a").join("b")).unwrap();
+        assert_eq!(prev.change(&s2.path_of(b), s2.nodes[b as usize].size), Some(50));
+        assert_eq!(prev.change(&r.join("never"), 5), None);
+        assert!(History::load(&hist_dir, &t.path().join("other")).is_none());
     }
 
     #[test]

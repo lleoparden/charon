@@ -34,6 +34,8 @@ pub(super) struct Analyzer {
     /// Folder shown in the treemap.
     focus: u32,
     tab: Tab,
+    /// Sizes from the previous scan of the same place (for "grew by").
+    prev: Option<analyzer::History>,
     /// A folder being moved to another drive from the tree; forgotten once it's a link.
     pending_move: Option<(u32, PathBuf)>,
 }
@@ -91,6 +93,10 @@ impl CharonApp {
             a.expanded = HashSet::from([0]);
             a.focus = 0;
             a.tab = if analyzer::suggestions(&scan).is_empty() { Tab::Folders } else { Tab::Suggestions };
+            a.prev = analyzer::History::load(&analyzer::history_dir(), &scan.root);
+            if !scan.cancelled {
+                let _ = analyzer::History::of(&scan, 4).save(&analyzer::history_dir(), &scan.root);
+            }
             a.scan = Some(Arc::new(scan));
             self.rebuild_visible();
         }
@@ -266,6 +272,18 @@ impl CharonApp {
         if scan.cancelled {
             summary.push_str(" · stopped early, totals are partial");
         }
+        if let Some(h) = &self.analyzer.prev {
+            let days = charon_core::store::now_secs().saturating_sub(h.when) / 86400;
+            let when = match days {
+                0 => "earlier today".to_string(),
+                1 => "yesterday".to_string(),
+                d => format!("{d} days ago"),
+            };
+            if let Some(c) = h.change(&scan.root, root.size) {
+                let sign = if c >= 0 { "+" } else { "−" };
+                summary.push_str(&format!(" · {sign}{} since the scan {when}", fmt_size(c.unsigned_abs())));
+            }
+        }
         let tab = self.analyzer.tab;
         let tab_button = |id: &'static str, label: &'static str, t: Tab, cx: &mut Context<Self>| {
             let b = Button::new(id).small().label(label);
@@ -280,9 +298,8 @@ impl CharonApp {
             .child(tab_button("tab-sugg", "Suggestions", Tab::Suggestions, cx))
             .child(tab_button("tab-folders", "Folders", Tab::Folders, cx))
             .child(tab_button("tab-files", "Largest files", Tab::Files, cx))
-            .child(tab_button("tab-types", "File types", Tab::Types, cx))
-            .child(div().flex_1())
-            .child(div().text_xs().text_color(theme.muted_foreground).child(summary));
+            .child(tab_button("tab-types", "File types", Tab::Types, cx));
+        let summary_line = div().text_xs().text_color(theme.muted_foreground).child(summary);
         let content = match tab {
             Tab::Folders => h_flex()
                 .flex_1()
@@ -295,7 +312,7 @@ impl CharonApp {
             Tab::Types => self.file_types(scan.clone(), cx),
             Tab::Suggestions => self.suggestions_view(scan.clone(), cx),
         };
-        v_flex().flex_1().min_h_0().gap_3().child(tabs).child(content).into_any_element()
+        v_flex().flex_1().min_h_0().gap_3().child(tabs).child(summary_line).child(content).into_any_element()
     }
 
     fn folder_tree(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -350,8 +367,15 @@ impl CharonApp {
                             .bg(theme.secondary)
                             .child(div().h_full().rounded_full().bg(theme.primary).w(relative(share.clamp(0.0, 1.0)))),
                     )
-                    .child(div().w(px(38.)).text_xs().text_color(theme.muted_foreground).child(format!("{:.0}%", share * 100.)))
                     .child(div().w(px(72.)).text_sm().text_right().child(fmt_size(n.size)))
+                    .child({
+                        // Grew or shrank by 100 MB or more since the last scan.
+                        let change = self.analyzer.prev.as_ref().and_then(|h| h.change(&path, n.size)).filter(|c| c.unsigned_abs() >= 100 * 1024 * 1024);
+                        div().w(px(64.)).text_xs().text_right().children(change.map(|c| {
+                            let text = if c > 0 { format!("+{}", fmt_size(c as u64)) } else { format!("−{}", fmt_size(c.unsigned_abs())) };
+                            div().text_color(if c > 0 { theme.warning } else { theme.success }).child(text)
+                        }))
+                    })
                     .child({
                         // Move to the drive picked on the Programs page, if it's another drive.
                         let target = self.target.filter(|t| charon_core::drives::letter_of(&path) != Some(*t));
