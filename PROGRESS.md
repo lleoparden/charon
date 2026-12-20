@@ -96,3 +96,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P47. Cleanup: Game launcher caches (Epic webcache*, Battle.net, Ubisoft http caches). Safety test passes.
 - [x] P48. Right-click menu (Open file location / Copy path) on Programs, Epic, Moved (dest), Analyzer tree + largest files, Duplicates, Startup (if exe exists), Uninstaller (if install folder). Built; GUI not clicked (user active).
 - [x] P49. Self-update from GitHub releases (daily check, banner, Settings section, SHA-256 from release notes verified, swap running exe, restart); single instance (second launch focuses the open window). Repo is private -> API 404 until public or other host.
+- [x] P50. Window size/place remembered (checked: window.txt written); Start menu / Desktop shortcut switches in Settings (unit-tested create/remove).

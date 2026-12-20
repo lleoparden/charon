@@ -938,6 +938,25 @@ impl CharonApp {
             )
             .children(last_auto_clean().map(|t| div().text_xs().text_color(muted).child(t)))
             .child(div().h(px(8.)))
+            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Shortcuts"))
+            .children([("Start menu", charon_core::shortcut::start_menu()), ("Desktop", charon_core::shortcut::desktop())].into_iter().map(|(name, lnk)| {
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(div().flex_1().text_sm().child(format!("Charon on the {}", name.to_lowercase())))
+                    .child(gpui_kit::component::switch::Switch::new(SharedString::from(format!("lnk-{name}"))).checked(lnk.exists()).on_change(cx.listener(move |_, v: &bool, window, cx| {
+                        let r = match std::env::current_exe() {
+                            Ok(exe) if *v => charon_core::shortcut::create(&lnk, &exe),
+                            Ok(_) => charon_core::shortcut::remove(&lnk),
+                            Err(e) => Err(e.into()),
+                        };
+                        if let Err(e) = r {
+                            alert(window, cx, "Couldn't change the shortcut", format!("{e:#}"));
+                        }
+                        cx.notify();
+                    })))
+            }))
+            .child(div().h(px(8.)))
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Updates"))
             .child(self.self_update_settings(cx))
             .child(div().h(px(8.)))
