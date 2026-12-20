@@ -21,6 +21,7 @@ uninstaller, cleanup, duplicates, startup, app updates and installs, PC health a
 | **Moved** | Move it back, or on to another drive. The one link is re-pointed, never chained. |
 | **Disk Analyzer** | Folders by size, a treemap, the largest files and file types, with suggestions. Export to CSV. |
 | **Duplicates** | Finds identical files by their contents. Always keeps at least one copy. |
+| **File hash** | MD5, SHA-1, SHA-256 and SHA-512 of a file, checked against the checksum a download page gives. |
 | **Cleanup** | Temp, Windows Update, crash dumps, browser, shader, developer and game-launcher caches, and more. Optional weekly run. |
 
 | Apps | |
@@ -33,9 +34,11 @@ uninstaller, cleanup, duplicates, startup, app updates and installs, PC health a
 | System | |
 |---|---|
 | **PC Health** | Live CPU and memory, top programs, disk health (NVMe data written, wear, temperature), graphics, battery, and a plain-language health check. |
-| **Tweaks** | Reversible Windows settings and a one-click Debloat for ads and tracking. |
+| **Tweaks** | Reversible Windows settings and a one-click Debloat for ads, tracking and AI features (Copilot, Recall, Click to Do). |
+| **Right-click menu** | Hide what programs added to Explorer's right-click menu, and bring it back any time. |
 
-Right-click any file or folder for *Open file location* and *Copy path*. Ctrl+F searches the
+Optionally, Explorer's own right-click menu gets *Check hash with Charon* on files and *Move to another
+drive with Charon* on folders. In Charon, right-click any file or folder for *Open file location* and *Copy path*. Ctrl+F searches the
 page, Ctrl+1 to Ctrl+9 switch pages. Charon updates itself.
 
 ## Use it

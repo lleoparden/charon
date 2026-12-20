@@ -115,7 +115,7 @@ fn dw(path: &str, name: &'static str, on: u32, off: u32) -> RegSet {
 }
 
 /// Groups the "Debloat" button turns on in one go.
-pub const DEBLOAT_GROUPS: &[&str] = &["Ads and suggestions", "Privacy"];
+pub const DEBLOAT_GROUPS: &[&str] = &["Ads and suggestions", "Privacy", "AI"];
 
 pub fn all() -> Vec<Tweak> {
     vec![
@@ -221,7 +221,7 @@ pub fn all() -> Vec<Tweak> {
         },
         Tweak {
             id: "recall",
-            group: "Privacy",
+            group: "AI",
             name: "Turn off Recall snapshots",
             about: "Copilot+ PCs stop saving snapshots of your screen.",
             sets: vec![policy(Hive::Hkcu, r"Software\Policies\Microsoft\Windows\WindowsAI", "DisableAIDataAnalysis", 1)],
@@ -261,11 +261,35 @@ pub fn all() -> Vec<Tweak> {
         },
         Tweak {
             id: "copilot",
-            group: "Taskbar",
+            group: "AI",
             name: "Turn off Copilot in Windows",
             about: "Turns off the built-in Copilot sidebar (the Copilot app from the Store isn't removed).",
             sets: vec![policy(Hive::Hkcu, r"Software\Policies\Microsoft\Windows\WindowsCopilot", "TurnOffWindowsCopilot", 1)],
             needs_explorer_restart: true,
+        },
+        Tweak {
+            id: "click-to-do",
+            group: "AI",
+            name: "Turn off Click to Do",
+            about: "Windows stops offering AI actions on what's on your screen.",
+            sets: vec![policy(Hive::Hkcu, r"Software\Policies\Microsoft\Windows\WindowsAI", "DisableClickToDo", 1)],
+            needs_explorer_restart: false,
+        },
+        Tweak {
+            id: "edge-copilot",
+            group: "AI",
+            name: "No Copilot sidebar in Edge",
+            about: "Edge hides its Copilot sidebar. Needs admin.",
+            sets: vec![policy(Hive::Hklm, r"Software\Policies\Microsoft\Edge", "HubsSidebarEnabled", 0)],
+            needs_explorer_restart: false,
+        },
+        Tweak {
+            id: "notepad-ai",
+            group: "AI",
+            name: "No AI in Notepad",
+            about: "Notepad drops its rewrite and summarize features. Needs admin.",
+            sets: vec![policy(Hive::Hklm, r"Software\Policies\WindowsNotepad", "DisableAIFeatures", 1)],
+            needs_explorer_restart: false,
         },
         Tweak { id: "clock-seconds", group: "Taskbar", name: "Seconds on the clock", about: "The taskbar clock shows seconds.", sets: vec![dw(ADV, "ShowSecondsInSystemClock", 1, 0)], needs_explorer_restart: false },
     ]

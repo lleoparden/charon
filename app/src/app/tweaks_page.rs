@@ -125,7 +125,7 @@ impl CharonApp {
             .child({
                 let on = self.tweaks.list.iter().filter(|(_, on)| *on).count();
                 let debloat_left = self.tweaks.list.iter().filter(|(t, on)| !*on && is_debloat(t)).count();
-                h_flex().gap_3().items_center().child(div().text_sm().text_color(theme.muted_foreground).child(format!("{on} of {} on", self.tweaks.list.len()))).child(Button::new("tweaks-debloat").small().primary().icon(Icon::new(IconName::Sparkles)).label("Debloat").tooltip("Turn on every ad and privacy tweak").disabled(debloat_left == 0).on_click(cx.listener(|this, _, window, cx| this.confirm_debloat_tweaks(window, cx)))).child(Button::new("tweaks-reset").small().ghost().label("Turn all off").disabled(on == 0).on_click(cx.listener(|this, _, window, cx| this.confirm_reset_tweaks(window, cx))))
+                h_flex().gap_3().items_center().child(div().text_sm().text_color(theme.muted_foreground).child(format!("{on} of {} on", self.tweaks.list.len()))).child(Button::new("tweaks-debloat").small().primary().icon(Icon::new(IconName::Sparkles)).label("Debloat").tooltip("Turn on every ad, privacy and AI tweak").disabled(debloat_left == 0).on_click(cx.listener(|this, _, window, cx| this.confirm_debloat_tweaks(window, cx)))).child(Button::new("tweaks-reset").small().ghost().label("Turn all off").disabled(on == 0).on_click(cx.listener(|this, _, window, cx| this.confirm_reset_tweaks(window, cx))))
             })
             .child(div().id("tweaks").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_3().pb_4().children(cards)))
             // Notices go below the list so switches never jump under the pointer.
@@ -151,7 +151,7 @@ impl CharonApp {
         let entity = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |a, _, _| {
             let entity = entity.clone();
-            a.title("Turn off ads and tracking?").description(desc.clone()).ok_text("Debloat").show_cancel(true).on_ok(move |_, _, cx| {
+            a.title("Turn off ads, tracking and AI?").description(desc.clone()).ok_text("Debloat").show_cancel(true).on_ok(move |_, _, cx| {
                 let _ = entity.update(cx, |this, cx| {
                     let picks: Vec<&Tweak> = this.tweaks.list.iter().filter(|(t, on)| !*on && is_debloat(t)).map(|(t, _)| t).collect();
                     let errors: Vec<String> = picks.iter().filter_map(|t| t.set(true).err().map(|e| format!("{}: {e:#}", t.name))).collect();
