@@ -36,9 +36,9 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P5. Cleanup: GUI-tested on C:\CharonTest\Caches (test mode uses cleanup::test_targets). Real PC: ~32 GB (shaders 21.8 GB)
 - [x] P6. Health: GUI-checked. WMI temps/wear need admin.
 - [x] P7. Startup manager: GUI-tested toggle on HKCU "Charon Dummy Startup" (removed after). Test mode lists only "Charon Dummy*".
-- [ ] P8. Cleanup extras: hibernation file (powercfg /h off), component store (DISM StartComponentCleanup), Windows.old
-- [ ] P9. Updates page: `winget upgrade` list + update selected/all
-- [ ] P10. Tweaks page: safe reversible HKCU toggles (Start ads, Bing search, file extensions, ...) + power plan
+- [x] P8. Cleanup extras: hibernation file (6.2 GB here) + DISM component cleanup (admin, never run in tests). Windows.old skipped (TrustedInstaller-owned).
+- [x] P9. Updates page: winget table parsed by column position (any language). Test mode disables Update buttons.
+- [x] P10. Tweaks page: 11 HKCU tweaks + power plan. Test mode uses HKCU\Software\CharonTestTweaks.
 - [ ] P11. Analyzer: Recycle from analyzer; duplicate file finder
 - [ ] P12+. Keep researching (settings/theme, scheduled cleanup, export report...)
 

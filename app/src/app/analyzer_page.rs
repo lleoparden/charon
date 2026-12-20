@@ -131,6 +131,39 @@ impl CharonApp {
         cx.notify();
     }
 
+    /// Asks, then moves a folder (`node`) or a file to the Recycle Bin and updates the totals.
+    fn confirm_recycle(&mut self, path: PathBuf, size: u64, node: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
+        if !charon_core::analyzer::can_delete(&path) {
+            alert(window, cx, "Charon won't delete this", format!("{} is part of Windows or holds other programs' data.", path.display()));
+            return;
+        }
+        let title: SharedString = format!("Move {} to the Recycle Bin?", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).into();
+        let desc: SharedString = format!("{}\n\n{} goes to the Recycle Bin, so you can restore it. Empty the Recycle Bin to get the space back.", path.display(), fmt_size(size)).into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, path) = (entity.clone(), path.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("Move to Recycle Bin").show_cancel(true).on_ok(move |_, window, cx| {
+                match charon_core::uninstall::recycle(std::slice::from_ref(&path)) {
+                    Ok(()) => {
+                        let _ = entity.update(cx, |this, cx| {
+                            if let Some(scan) = this.analyzer.scan.as_mut() {
+                                let scan = Arc::make_mut(scan);
+                                match node {
+                                    Some(id) => scan.forget_dir(id),
+                                    None => scan.forget_file(&path, size),
+                                }
+                            }
+                            this.rebuild_visible();
+                            cx.notify();
+                        });
+                    }
+                    Err(e) => alert(window, cx, "Couldn't delete it", format!("{e:#}")),
+                }
+                true
+            })
+        });
+    }
+
     fn pick_folder_and_scan(&mut self, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Scan".into()) });
         cx.spawn(async move |this, cx| {
@@ -301,14 +334,32 @@ impl CharonApp {
                     )
                     .child(div().w(px(38.)).text_xs().text_color(theme.muted_foreground).child(format!("{:.0}%", share * 100.)))
                     .child(div().w(px(72.)).text_sm().text_right().child(fmt_size(n.size)))
-                    .child(
+                    .child({
+                        let path = path.clone();
                         Button::new(SharedString::from(format!("open-{id}")))
                             .xsmall()
                             .ghost()
                             .icon(Icon::new(IconName::ExternalLink))
                             .tooltip("Show in Explorer")
-                            .on_click(move |_, _, _| show_in_explorer(&path)),
-                    )
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation(); // don't also open/close the row
+                                show_in_explorer(&path)
+                            })
+                    })
+                    .when(n.parent.is_some() && charon_core::analyzer::can_delete(&path), |d| {
+                        let size = n.size;
+                        d.child(
+                            Button::new(SharedString::from(format!("del-{id}")))
+                                .xsmall()
+                                .ghost()
+                                .icon(Icon::new(IconName::Trash))
+                                .tooltip("Move to Recycle Bin")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.confirm_recycle(path.clone(), size, Some(id), window, cx)
+                                })),
+                        )
+                    })
                     .into_any_element()
             })
             .collect()
@@ -432,13 +483,22 @@ impl CharonApp {
                                     .child(div().truncate().text_xs().text_color(theme.muted_foreground).child(folder)),
                             )
                             .child(div().w(px(80.)).text_sm().text_right().child(fmt_size(f.size)))
-                            .child(
+                            .child({
+                                let path = path.clone();
                                 Button::new(SharedString::from(format!("lf-{i}")))
                                     .xsmall()
                                     .ghost()
                                     .icon(Icon::new(IconName::ExternalLink))
                                     .tooltip("Show in Explorer")
-                                    .on_click(move |_, _, _| show_in_explorer(&path)),
+                                    .on_click(move |_, _, _| show_in_explorer(&path))
+                            })
+                            .child(
+                                Button::new(SharedString::from(format!("lfdel-{i}")))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(Icon::new(IconName::Trash))
+                                    .tooltip("Move to Recycle Bin")
+                                    .on_click(cx.listener(move |this, _, window, cx| this.confirm_recycle(path.clone(), f.size, None, window, cx))),
                             )
                             .into_any_element()
                     })

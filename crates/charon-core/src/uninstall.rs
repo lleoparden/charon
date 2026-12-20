@@ -329,7 +329,7 @@ pub fn find_leftovers(app: &InstalledApp, roots: &Roots, include_entry: bool, ot
 }
 
 /// Folders that must never be deleted as a "leftover", whatever their name.
-fn is_safe_path(p: &Path) -> bool {
+pub fn is_safe_path(p: &Path) -> bool {
     let s = p.to_string_lossy().trim_end_matches('\\').to_lowercase();
     if p.components().count() < 3 {
         return false; // a drive root or a folder right under it

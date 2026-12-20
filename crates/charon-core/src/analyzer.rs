@@ -36,7 +36,7 @@ pub struct TypeStat {
     pub count: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Scan {
     pub root: PathBuf,
     /// `nodes[0]` is the root.
@@ -51,6 +51,52 @@ pub struct Scan {
 }
 
 impl Scan {
+    /// Subtracts `bytes`/`files` from `id` and every folder above it.
+    fn shrink(&mut self, mut id: Option<u32>, bytes: u64, files: u64) {
+        while let Some(i) = id {
+            let n = &mut self.nodes[i as usize];
+            n.size = n.size.saturating_sub(bytes);
+            n.files = n.files.saturating_sub(files);
+            id = n.parent;
+        }
+    }
+
+    /// Forgets a folder that was deleted: totals above it shrink, it leaves its parent's list.
+    pub fn forget_dir(&mut self, id: u32) {
+        let (size, files, parent) = {
+            let n = &self.nodes[id as usize];
+            (n.size, n.files, n.parent)
+        };
+        let Some(p) = parent else { return };
+        self.shrink(Some(p), size, files);
+        self.nodes[p as usize].children.retain(|&c| c != id);
+        let n = &mut self.nodes[id as usize];
+        (n.size, n.files) = (0, 0);
+        let gone = self.path_of(id);
+        self.largest.retain(|f| !crate::fsutil::is_within(&f.path, &gone));
+    }
+
+    /// The folder node for a path inside the scan, if it was scanned.
+    pub fn find(&self, path: &Path) -> Option<u32> {
+        let rel = path.strip_prefix(&self.root).ok()?;
+        let mut cur = 0u32;
+        for part in rel.components() {
+            let name = part.as_os_str().to_string_lossy();
+            cur = *self.nodes[cur as usize].children.iter().find(|&&c| self.nodes[c as usize].name.eq_ignore_ascii_case(&name))?;
+        }
+        Some(cur)
+    }
+
+    /// Forgets a file that was deleted.
+    pub fn forget_file(&mut self, path: &Path, size: u64) {
+        if let Some(dir) = path.parent().and_then(|d| self.find(d)) {
+            let n = &mut self.nodes[dir as usize];
+            n.own_bytes = n.own_bytes.saturating_sub(size);
+            self.shrink(Some(dir), size, 1);
+        }
+        self.largest.retain(|f| f.path != path);
+    }
+
     pub fn path_of(&self, id: u32) -> PathBuf {
         let mut parts = Vec::new();
         let mut cur = Some(id);
@@ -67,6 +113,18 @@ impl Scan {
         }
         p
     }
+}
+
+/// Whether the analyzer may offer to recycle `path`: never Windows' own places,
+/// shared folders, anything directly in a drive root, or `$`-system folders.
+pub fn can_delete(path: &Path) -> bool {
+    const SYSTEM: &[&str] = &["system volume information", "recovery", "config.msi", "boot", "efi", "msocache", "documents and settings", "onedrivetemp"];
+    let in_root = path.parent().is_some_and(|p| p.parent().is_none());
+    let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let dollar = path.components().any(|c| c.as_os_str().to_string_lossy().starts_with('$'));
+    // In a drive root only real folders; anything unreadable (pagefile.sys, ...) counts as not one.
+    let is_dir = fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+    crate::uninstall::is_safe_path(path) && !dollar && !SYSTEM.contains(&name.as_str()) && !(in_root && !is_dir) && !name.is_empty()
 }
 
 #[derive(Default)]
@@ -264,6 +322,28 @@ mod tests {
         assert_eq!(s.types[0].ext, "bin");
         assert_eq!((s.types[0].bytes, s.types[0].count), (1500, 2));
         assert!(!s.cancelled);
+
+        // after deleting things, totals above them shrink
+        let mut s = s;
+        let deep_id = s.find(&r.join("a").join("deep")).unwrap();
+        assert_eq!(deep_id, deep);
+        s.forget_dir(deep_id);
+        assert_eq!(s.nodes[a as usize].size, 1000);
+        assert_eq!(s.nodes[0].size, 1030);
+        assert!(s.nodes[a as usize].children.is_empty());
+        s.forget_file(&r.join("top.txt"), 10);
+        assert_eq!((s.nodes[0].size, s.nodes[0].own_bytes), (1020, 0));
+        assert!(s.find(&t.path().join("elsewhere")).is_none());
+    }
+
+    #[test]
+    fn delete_guard() {
+        for p in [r"C:\", r"C:\Windows", r"C:\Windows\Temp", r"C:\$Recycle.Bin", r"C:\$Recycle.Bin\S-1-5", r"C:\System Volume Information", r"C:\Recovery", r"C:\Program Files", r"C:\Users"] {
+            assert!(!can_delete(Path::new(p)), "{p}");
+        }
+        assert!(!can_delete(Path::new(r"C:\pagefile.sys")), "files in a drive root");
+        assert!(can_delete(Path::new(r"C:\CharonTest")));
+        assert!(can_delete(&PathBuf::from(std::env::var("LOCALAPPDATA").unwrap()).join("SomeApp")));
     }
 
     #[test]
