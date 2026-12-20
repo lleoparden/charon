@@ -18,20 +18,23 @@ pub(super) struct Dupes {
     running: Option<Running>,
     root: Option<PathBuf>,
     groups: Vec<(Group, Vec<bool>)>,
+    /// Smallest file size to compare, in MB (0 means the default, 1 MB).
+    min_mb: u64,
 }
 
-const MIN_SIZE: u64 = 1024 * 1024;
+
 
 impl CharonApp {
     fn start_dupes(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         if self.dupes.running.is_some() {
             return;
         }
+        let min = self.dupes.min_mb.max(1) * 1024 * 1024;
         let (progress, cancel, slot) = (Arc::new(DupProgress::default()), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
         {
             let (root, progress, cancel, slot) = (root.clone(), progress.clone(), cancel.clone(), slot.clone());
             std::thread::spawn(move || {
-                let g = dupes::find(&root, MIN_SIZE, &progress, &cancel);
+                let g = dupes::find(&root, min, &progress, &cancel);
                 *slot.lock().unwrap() = Some(g);
             });
         }
@@ -131,6 +134,15 @@ impl CharonApp {
             );
         }
         top = top.child(Button::new("dup-folder").small().ghost().icon(Icon::new(IconName::FolderOpen)).label("Folder…").disabled(running).on_click(cx.listener(|this, _, _, cx| this.pick_dupes_folder(cx))));
+        let current = self.dupes.min_mb.max(1);
+        for mb in [1u64, 10, 100] {
+            let b = Button::new(SharedString::from(format!("dup-min-{mb}"))).xsmall().label(format!("{mb} MB+")).disabled(running);
+            let b = if current == mb { b.outline().selected(true) } else { b.ghost() };
+            top = top.child(b.on_click(cx.listener(move |this, _, _, cx| {
+                this.dupes.min_mb = mb;
+                cx.notify();
+            })));
+        }
 
         let body: AnyElement = if let Some(run) = &self.dupes.running {
             let (listed, done, total) = (run.progress.listed.load(Ordering::Relaxed), run.progress.compared.load(Ordering::Relaxed), run.progress.to_compare.load(Ordering::Relaxed));
@@ -150,7 +162,7 @@ impl CharonApp {
             div()
                 .py_8()
                 .text_color(theme.muted_foreground)
-                .child("Pick where to look. Charon compares files of 1 MB or more by their contents, not their names. Windows, program folders and AppData are skipped.")
+                .child("Pick where to look. Charon compares files (of the size you pick) by their contents, not their names. Windows, program folders and AppData are skipped.")
                 .into_any_element()
         } else if self.dupes.groups.is_empty() {
             div().py_8().text_color(theme.muted_foreground).child("No duplicates found.").into_any_element()

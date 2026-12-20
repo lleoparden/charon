@@ -152,6 +152,18 @@ impl CharonApp {
                     .child(Button::new("junk-refresh").small().ghost().icon(Icon::new(IconName::RefreshCw)).tooltip("Measure again").disabled(busy).on_click(cx.listener(|this, _, _, cx| {
                         this.measure_junk();
                         cx.notify();
+                    })))
+                    .child(div().flex_1())
+                    .child(Button::new("junk-all").small().ghost().label("Select all").disabled(busy).on_click(cx.listener(|this, _, _, cx| {
+                        let admin = this.admin;
+                        // Everything this account can clean, except the Recycle Bin and system changes, which stay a deliberate choice.
+                        let picks: Vec<bool> = this.cleanup.targets.iter().map(|t| (!t.admin || admin) && matches!(t.kind, cleanup::Kind::Folders(_))).collect();
+                        this.cleanup.chosen = picks;
+                        cx.notify();
+                    })))
+                    .child(Button::new("junk-none").small().ghost().label("Select none").disabled(busy).on_click(cx.listener(|this, _, _, cx| {
+                        this.cleanup.chosen.iter_mut().for_each(|c| *c = false);
+                        cx.notify();
                     }))),
             )
             .child(div().id("junk-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().children(rows)))
