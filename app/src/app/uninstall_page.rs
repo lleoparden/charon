@@ -429,7 +429,13 @@ impl CharonApp {
                     .child(div().flex_1())
                     .child(sorts),
             )
-            .child(div().id("app-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)))
+            .child(div().id("app-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().when(rows.is_empty() && self.uninstaller.loaded, |d| {
+                d.child(if self.uninstaller.query.is_empty() {
+                    empty_state(IconName::PackageX, "No programs found", "Windows lists no installed programs here.", None, cx)
+                } else {
+                    empty_state(IconName::Search, "No matches", format!("No installed app has \"{}\" in its name or publisher.", self.uninstaller.query), None, cx)
+                })
+            }).children(rows)))
             .into_any_element()
     }
 

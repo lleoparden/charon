@@ -239,7 +239,7 @@ impl CharonApp {
             file_filter,
             file_query,
             _filter_sub: filter_sub,
-            page: Page::Programs,
+            page: start_page(),
             programs: Vec::new(),
             games: Vec::new(),
             moves: Vec::new(),
@@ -744,7 +744,7 @@ impl CharonApp {
 
     fn item_list(&self, items: &[Item], icon: IconName, empty: &str, cx: &mut Context<Self>) -> AnyElement {
         if items.is_empty() {
-            return div().py_8().text_color(cx.theme().muted_foreground).child(empty.to_string()).into_any_element();
+            return empty_state(icon, empty.to_string(), "Charon looks in Program Files and in the Epic Games Launcher's list. To move any other folder, use Move any folder above.", None, cx);
         }
         let q = self.file_query.lock().unwrap().clone();
         let mut sorted: Vec<(Item, Option<u64>)> = items.iter().filter(|i| q.is_empty() || i.name.to_lowercase().contains(&q) || i.path.to_string_lossy().to_lowercase().contains(&q)).map(|i| (i.clone(), self.size_of(&i.path))).collect();
@@ -781,18 +781,23 @@ impl CharonApp {
             })
             .collect();
         let shown = rows.len();
+        let no_match = (shown == 0).then(|| empty_state(IconName::Search, "No matches", format!("Nothing here has \"{q}\" in its name or folder."), None, cx));
         v_flex()
             .flex_1()
             .min_h_0()
             .gap_3()
             .child(h_flex().gap_3().items_center().child(div().w(px(320.)).child(gpui_kit::component::input::Input::new(&self.file_filter).prefix(Icon::new(IconName::Search).small()).cleanable(true))).child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("{shown} of {}", items.len()))))
-            .child(div().id("item-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)))
+            .child(div().id("item-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows).children(no_match)))
             .into_any_element()
     }
 
     fn moved_list(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.moves.is_empty() {
-            return div().py_8().text_color(cx.theme().muted_foreground).child("Nothing moved yet. Pick a program or game and press Move.").into_any_element();
+            let go = Button::new("go-programs").small().primary().icon(Icon::new(IconName::Package)).label("See programs").on_click(cx.listener(|this, _, _, cx| {
+                this.page = Page::Programs;
+                cx.notify();
+            }));
+            return empty_state(IconName::ArrowLeftRight, "Nothing moved yet", "Pick a program or game, choose a drive and press Move. Everything you move shows up here, ready to move back.", Some(go.into_any_element()), cx);
         }
         let freed: u64 = self.moves.iter().filter(|r| drives::letter_of(&r.source) != drives::letter_of(&r.dest)).map(|r| r.bytes).sum();
         let summary = div().text_sm().text_color(cx.theme().muted_foreground).child(format!(
@@ -922,11 +927,8 @@ impl CharonApp {
         v_flex()
             .gap_3()
             .max_w(px(640.))
-            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Appearance"))
-            .child(h_flex().gap_2().children(theme_buttons))
-            .child(div().h(px(8.)))
-            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Automatic cleanup"))
-            .child(
+            .child(settings_card("Appearance", h_flex().gap_2().children(theme_buttons), cx))
+            .child(settings_card("Automatic cleanup", v_flex().gap_2().child(
                 h_flex()
                     .gap_3()
                     .items_center()
@@ -936,14 +938,12 @@ impl CharonApp {
                     ))))
                     .child(auto_switch),
             )
-            .children(last_auto_clean().map(|t| div().text_xs().text_color(muted).child(t)))
-            .child(div().h(px(8.)))
-            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Shortcuts"))
-            .children([("Start menu", charon_core::shortcut::start_menu()), ("Desktop", charon_core::shortcut::desktop())].into_iter().map(|(name, lnk)| {
+            .children(last_auto_clean().map(|t| div().text_xs().text_color(muted).child(t))), cx))
+            .child(settings_card("Shortcuts", v_flex().gap_2().children([("Start menu", charon_core::shortcut::start_menu()), ("Desktop", charon_core::shortcut::desktop())].into_iter().map(|(name, lnk)| {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(div().flex_1().text_sm().child(format!("Charon on the {}", name.to_lowercase())))
+                    .child(div().flex_1().text_sm().child(if name == "Desktop" { "Shortcut on the desktop" } else { "Show Charon in the Start menu" }))
                     .child(gpui_kit::component::switch::Switch::new(SharedString::from(format!("lnk-{name}"))).checked(lnk.exists()).on_change(cx.listener(move |_, v: &bool, window, cx| {
                         let r = match std::env::current_exe() {
                             Ok(exe) if *v => charon_core::shortcut::create(&lnk, &exe),
@@ -955,11 +955,9 @@ impl CharonApp {
                         }
                         cx.notify();
                     })))
-            }))
-            .child(div().h(px(8.)))
-            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Updates"))
-            .child(self.self_update_settings(cx))
-            .child(div().h(px(8.)))
+            })), cx))
+            .child(settings_card("Updates", self.self_update_settings(cx), cx))
+            .child(div().h(px(4.)))
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("How Charon works"))
             .child(p("Charon moves a program's folder to another drive, then leaves a link (a Windows junction) at the old place. Windows, shortcuts, updaters and uninstallers keep using the old path, and the link sends them to the new drive. The space is freed on C:."))
             .child(p("Every move copies the files first, checks each one, and only then deletes the original. If anything fails, Charon puts everything back. If your PC turns off mid-move, Charon finishes or undoes it the next time it starts."))
@@ -1112,4 +1110,52 @@ pub fn saved_window_bounds(cx: &App) -> Option<WindowBounds> {
     // A monitor may have been unplugged since: only reuse a place that's still visible.
     let visible = cx.displays().iter().any(|d| d.bounds().contains(&point(px(x + 40.), px(y + 20.))));
     visible.then(|| if max == 1.0 { WindowBounds::Maximized(r) } else { WindowBounds::Windowed(r) })
+}
+
+/// Test mode only: CHARON_PAGE=health (etc.) opens that page, so pages can be screenshotted without clicking.
+fn start_page() -> Page {
+    let want = test_root().and_then(|_| std::env::var("CHARON_PAGE").ok()).unwrap_or_default();
+    match want.as_str() {
+        "games" => Page::Games,
+        "moved" => Page::Moved,
+        "analyzer" => Page::Analyzer,
+        "uninstaller" => Page::Uninstaller,
+        "cleanup" => Page::Cleanup,
+        "health" => Page::Health,
+        "startup" => Page::Startup,
+        "updates" => Page::Updates,
+        "install" => Page::Install,
+        "tweaks" => Page::Tweaks,
+        "dupes" => Page::Dupes,
+        "settings" => Page::About,
+        _ => Page::Programs,
+    }
+}
+
+/// A friendly empty page: an icon, what's going on, and what to do next.
+pub(crate) fn empty_state(icon: IconName, title: impl Into<SharedString>, hint: impl Into<SharedString>, action: Option<AnyElement>, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    v_flex()
+        .w_full()
+        .py_16()
+        .gap_2()
+        .items_center()
+        .child(div().flex().items_center().justify_center().size_12().mb_2().rounded_full().bg(theme.secondary).child(Icon::new(icon).text_color(theme.muted_foreground)))
+        .child(div().text_base().font_weight(FontWeight::MEDIUM).child(title.into()))
+        .child(div().max_w(px(440.)).text_sm().text_center().text_color(theme.muted_foreground).child(hint.into()))
+        .children(action.map(|a| div().mt_2().child(a)))
+        .into_any_element()
+}
+
+/// A titled, bordered group on the Settings page (same look as the Tweaks cards).
+fn settings_card(title: &str, body: impl IntoElement, cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .gap_3()
+        .p_4()
+        .rounded(theme.radius_lg)
+        .border_1()
+        .border_color(theme.border)
+        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(title.to_uppercase()))
+        .child(body)
 }

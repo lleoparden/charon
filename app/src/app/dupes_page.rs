@@ -165,7 +165,7 @@ impl CharonApp {
                 .child("Pick where to look. Charon compares files (of the size you pick) by their contents, not their names. Windows, program folders and AppData are skipped.")
                 .into_any_element()
         } else if self.dupes.groups.is_empty() {
-            div().py_8().text_color(theme.muted_foreground).child("No duplicates found.").into_any_element()
+            empty_state(IconName::CircleCheck, "No duplicates found", "Every file of that size or bigger is unique. Try a smaller minimum size or another folder.", None, cx)
         } else {
             let wasted: u64 = self.dupes.groups.iter().map(|(g, _)| g.wasted()).sum();
             let cards: Vec<AnyElement> = self

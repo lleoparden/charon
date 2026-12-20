@@ -188,7 +188,7 @@ impl CharonApp {
                     Button::new("clean-now")
                         .primary()
                         .icon(Icon::new(IconName::Sparkles))
-                        .label(format!("Clean {}", fmt_size(chosen)))
+                        .label(if chosen == 0 { "Clean".to_string() } else { format!("Clean {}", fmt_size(chosen)) })
                         .disabled(busy || !self.cleanup.chosen.iter().any(|c| *c))
                         .on_click(cx.listener(|this, _, window, cx| this.confirm_clean(window, cx))),
                 ),

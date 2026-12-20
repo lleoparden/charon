@@ -251,7 +251,7 @@ impl CharonApp {
         let results: Option<AnyElement> = found.map(|f| match f {
             None => v_flex().gap_2().child(Progress::new("search-wait").loading(true)).child(div().text_sm().text_color(theme.muted_foreground).child("Searching winget…")).into_any_element(),
             Some(Err(e)) => div().text_sm().text_color(theme.danger).child(e).into_any_element(),
-            Some(Ok(list)) if list.is_empty() => div().text_sm().text_color(theme.muted_foreground).child("No apps found.").into_any_element(),
+            Some(Ok(list)) if list.is_empty() => empty_state(IconName::Search, "No apps found", "winget has nothing by that name. Try a shorter or different name.", None, cx),
             Some(Ok(list)) => v_flex()
                 .gap_1()
                 .p_4()

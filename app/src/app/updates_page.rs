@@ -73,7 +73,7 @@ impl CharonApp {
             Some(Err(e)) => div().text_sm().text_color(theme.danger).child(e).into_any_element(),
             Some(Ok(list)) if list.iter().all(|u| ignored.contains(&u.id)) => v_flex()
                 .gap_2()
-                .child(div().py_6().text_color(theme.muted_foreground).child(if list.is_empty() { "Everything is up to date." } else { "Everything else is up to date." }))
+                .child(empty_state(IconName::CircleCheck, if list.is_empty() { "Everything is up to date" } else { "Everything else is up to date" }, "winget found no newer versions of your apps.", None, cx))
                 .when(!ignored.is_empty(), |d| d.child(h_flex().child(reset_button(cx))))
                 .into_any_element(),
             Some(Ok(list)) => {
