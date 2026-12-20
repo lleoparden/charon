@@ -253,7 +253,7 @@ impl CharonApp {
             health: Default::default(),
             startup: Default::default(),
             updates: Default::default(),
-            installer: Default::default(),
+            installer: install_page::Installer::new(window, cx),
             tweaks: Default::default(),
             dupes: Default::default(),
             _ticker: ticker,

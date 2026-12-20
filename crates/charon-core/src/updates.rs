@@ -15,41 +15,42 @@ pub struct Update {
 
 const NO_WINDOW: u32 = 0x0800_0000;
 
-/// Parses `winget upgrade`'s table. Columns are found by position under the
-/// header (whose words are translated), so it works in any Windows language.
-pub fn parse_upgrade_table(out: &str) -> Vec<Update> {
+/// Splits a winget table into rows of cells. Columns are found by position under
+/// the header (whose words are translated), so it works in any Windows language.
+pub fn parse_table(out: &str) -> Vec<Vec<String>> {
     // winget draws a spinner with \r before the table: keep what comes after the last \r.
     let lines: Vec<&str> = out.lines().map(|l| l.rsplit('\r').next().unwrap_or(l)).collect();
     let Some(dash) = lines.iter().position(|l| l.trim().len() > 10 && l.trim().chars().all(|c| c == '-')) else { return Vec::new() };
     let Some(header) = dash.checked_sub(1).map(|i| lines[i]) else { return Vec::new() };
     let hc: Vec<char> = header.chars().collect();
     let starts: Vec<usize> = (0..hc.len()).filter(|&i| hc[i] != ' ' && (i == 0 || hc[i - 1] == ' ')).collect();
-    if starts.len() < 4 {
-        return Vec::new();
-    }
-    let col = |chars: &[char], i: usize| -> String {
-        let a = starts[i].min(chars.len());
-        let b = starts.get(i + 1).copied().unwrap_or(chars.len()).min(chars.len());
-        chars[a..b].iter().collect::<String>().trim().to_string()
-    };
-    let mut out = Vec::new();
+    let mut rows = Vec::new();
     for line in &lines[dash + 1..] {
         if line.trim().is_empty() {
             break;
         }
         let c: Vec<char> = line.chars().collect();
-        let u = Update {
-            name: col(&c, 0).trim_end_matches('…').trim().to_string(),
-            id: col(&c, 1),
-            current: col(&c, 2),
-            available: col(&c, 3),
-            source: if starts.len() > 4 { col(&c, 4) } else { String::new() },
-        };
-        if !u.id.is_empty() && !u.id.contains(' ') && !u.available.is_empty() {
-            out.push(u);
-        }
+        rows.push(
+            (0..starts.len())
+                .map(|i| {
+                    let a = starts[i].min(c.len());
+                    let b = starts.get(i + 1).copied().unwrap_or(c.len()).min(c.len());
+                    c[a..b].iter().collect::<String>().trim().trim_end_matches('…').trim().to_string()
+                })
+                .collect(),
+        );
     }
-    out
+    rows
+}
+
+/// Parses `winget upgrade`'s table.
+pub fn parse_upgrade_table(out: &str) -> Vec<Update> {
+    parse_table(out)
+        .into_iter()
+        .filter(|r| r.len() >= 4)
+        .map(|r| Update { name: r[0].clone(), id: r[1].clone(), current: r[2].clone(), available: r[3].clone(), source: r.get(4).cloned().unwrap_or_default() })
+        .filter(|u| !u.id.is_empty() && !u.id.contains(' ') && !u.available.is_empty())
+        .collect()
 }
 
 /// Apps with a newer version, via `winget upgrade` (read-only).

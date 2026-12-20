@@ -81,6 +81,47 @@ fn installed_in(out: &str) -> Vec<&'static str> {
     APPS.iter().map(|a| a.0).filter(|id| words.contains(&id.to_lowercase())).collect()
 }
 
+/// A winget package found by search.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub name: String,
+    pub id: String,
+    pub version: String,
+}
+
+/// Searches winget's own catalog (read-only). Store results are left out: they install from the Store.
+pub fn search(query: &str) -> Result<Vec<Found>> {
+    let q = query.trim();
+    if q.is_empty() || q.starts_with('-') {
+        return Ok(Vec::new());
+    }
+    let out = Command::new("winget")
+        .args(["search", q, "--source", "winget", "--accept-source-agreements", "--disable-interactivity"])
+        .creation_flags(NO_WINDOW)
+        .output()
+        .context("winget isn't available. Install \"App Installer\" from the Microsoft Store.")?;
+    Ok(parse_search(&String::from_utf8_lossy(&out.stdout)))
+}
+
+fn parse_search(out: &str) -> Vec<Found> {
+    crate::updates::parse_table(out)
+        .into_iter()
+        .filter(|r| r.len() >= 3 && is_id(&r[1]))
+        .map(|r| Found { name: r[0].clone(), id: r[1].clone(), version: r[2].clone() })
+        .collect()
+}
+
+/// A winget id: Publisher.Name, no spaces or switches.
+fn is_id(id: &str) -> bool {
+    id.contains('.') && !id.starts_with('-') && id.chars().all(|c| c.is_ascii_alphanumeric() || "._-+".contains(c))
+}
+
+/// Installs a package the user picked from search results.
+pub fn install_found(id: &str) -> Result<()> {
+    anyhow::ensure!(is_id(id), "Not a package id: {id}");
+    crate::updates::winget(&["install", "--id", id, "--exact", "--silent", "--source", "winget"], id)
+}
+
 /// Installs one app silently. The user accepted the license terms in Charon's dialog.
 pub fn install(id: &str) -> Result<()> {
     // Only ids from our own list: nothing typed or read from elsewhere reaches winget.
@@ -106,5 +147,15 @@ mod tests {
         let out = "Name      Id              Version\n-----------------------------\nGit       Git.Git         2.47\nSomething Not.InList      1.0\n";
         assert_eq!(installed_in(out), vec!["Git.Git"]);
         assert!(install("Evil.Thing --override x").is_err());
+        assert!(install_found("Evil.Thing --override x").is_err());
+        assert!(install_found("--override").is_err());
+    }
+
+    #[test]
+    fn parses_search_results() {
+        let out = "\r-\r   \rName                       Id                    Version  Match     Source\r\n------------------------------------------------------------------------------\r\nVLC media player           VideoLAN.VLC          3.0.21   Moniker: vlc winget\r\nStreamlink                 Streamlink.Streamlink 8.6.3-1  Tag: vlc  winget\r\n";
+        let f = parse_search(out);
+        assert_eq!(f.len(), 2, "{f:?}");
+        assert_eq!((f[0].name.as_str(), f[0].id.as_str(), f[0].version.as_str()), ("VLC media player", "VideoLAN.VLC", "3.0.21"));
     }
 }

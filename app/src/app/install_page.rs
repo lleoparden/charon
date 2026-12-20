@@ -3,14 +3,32 @@
 use super::*;
 use charon_core::install::{self, APPS, TEMPLATES};
 use gpui_kit::component::checkbox::Checkbox;
+use charon_core::install::Found;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use std::collections::BTreeSet;
 
-#[derive(Default)]
 pub(super) struct Installer {
     /// None while winget is checking what's already installed.
     installed: Arc<Mutex<Option<Result<Vec<&'static str>, String>>>>,
     started: bool,
     picked: BTreeSet<&'static str>,
+    search: Entity<InputState>,
+    /// Search results for any winget app; Some(None) while searching.
+    found: Arc<Mutex<Option<Option<Result<Vec<Found>, String>>>>>,
+    _sub: Subscription,
+}
+
+impl Installer {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<CharonApp>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search all winget apps, then press Enter"));
+        let sub = cx.subscribe_in(&search, window, |this: &mut CharonApp, state, event, _, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                let q = state.read(cx).value().to_string();
+                this.search_winget(q, cx);
+            }
+        });
+        Self { installed: Default::default(), started: false, picked: BTreeSet::new(), search, found: Default::default(), _sub: sub }
+    }
 }
 
 impl CharonApp {
@@ -21,6 +39,42 @@ impl CharonApp {
         std::thread::spawn(move || {
             *slot.lock().unwrap() = Some(install::installed().map_err(|e| format!("{e:#}")));
             shared.lock().unwrap().dirty = true;
+        });
+    }
+
+    fn search_winget(&mut self, q: String, cx: &mut Context<Self>) {
+        if q.trim().is_empty() {
+            *self.installer.found.lock().unwrap() = None;
+            cx.notify();
+            return;
+        }
+        *self.installer.found.lock().unwrap() = Some(None);
+        let (slot, shared) = (self.installer.found.clone(), self.shared.clone());
+        std::thread::spawn(move || {
+            *slot.lock().unwrap() = Some(Some(install::search(&q).map_err(|e| format!("{e:#}"))));
+            shared.lock().unwrap().dirty = true;
+        });
+        cx.notify();
+    }
+
+    fn confirm_install_found(&mut self, f: Found, window: &mut Window, cx: &mut Context<Self>) {
+        let title: SharedString = format!("Install {}?", f.name).into();
+        let desc: SharedString = format!("{} {}\n\nwinget downloads it from its maker and installs it quietly. By continuing you accept its license terms.", f.id, f.version).into();
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let (entity, f) = (entity.clone(), f.clone());
+            a.title(title.clone()).description(desc.clone()).ok_text("Install").show_cancel(true).on_ok(move |_, _, cx| {
+                let f = f.clone();
+                let _ = entity.update(cx, |this, cx| {
+                    this.start_job(format!("Installing {}", f.name), "Couldn't install", cx, move |report, _| {
+                        report(-1., format!("Installing {}…", f.name), true);
+                        install::install_found(&f.id)?;
+                        Ok(Done { title: "Installed".into(), body: format!("{} is installed.", f.name) })
+                    });
+                    this.installer.started = false;
+                });
+                true
+            })
         });
     }
 
@@ -126,12 +180,37 @@ impl CharonApp {
                 .children(rows)
         });
 
+        let found = self.installer.found.lock().unwrap().clone();
+        let results: Option<AnyElement> = found.map(|f| match f {
+            None => v_flex().gap_2().child(Progress::new("search-wait").loading(true)).child(div().text_sm().text_color(theme.muted_foreground).child("Searching winget…")).into_any_element(),
+            Some(Err(e)) => div().text_sm().text_color(theme.danger).child(e).into_any_element(),
+            Some(Ok(list)) if list.is_empty() => div().text_sm().text_color(theme.muted_foreground).child("No apps found.").into_any_element(),
+            Some(Ok(list)) => v_flex()
+                .gap_1()
+                .p_4()
+                .rounded(theme.radius_lg)
+                .border_1()
+                .border_color(theme.border)
+                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(format!("{} FOUND", list.len())))
+                .children(list.into_iter().take(30).enumerate().map(|(i, f)| {
+                    let one = f.clone();
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .py_1()
+                        .child(v_flex().flex_1().min_w_0().child(div().text_sm().truncate().child(f.name.clone())).child(div().text_xs().text_color(theme.muted_foreground).child(format!("{}  ·  {}", f.id, f.version))))
+                        .child(Button::new(SharedString::from(format!("found-{i}"))).small().outline().label("Install").disabled(busy || testing).on_click(cx.listener(move |this, _, window, cx| this.confirm_install_found(one.clone(), window, cx))))
+                }))
+                .into_any_element(),
+        });
+
         let n = self.installer.picked.len();
         v_flex()
             .flex_1()
             .min_h_0()
             .gap_3()
             .child(div().text_sm().text_color(theme.muted_foreground).child("Start with a set, or tick apps one by one. Each comes straight from its maker through winget."))
+            .child(div().w(px(420.)).child(Input::new(&self.installer.search).prefix(Icon::new(IconName::Search).small()).cleanable(true)))
             .child(templates)
             .child(
                 h_flex()
@@ -145,7 +224,7 @@ impl CharonApp {
                     .when(checking, |d| d.child(div().text_xs().text_color(theme.muted_foreground).child("Checking what's already installed…")))
                     .when(testing, |d| d.child(div().text_xs().text_color(theme.muted_foreground).child("Installing is off in test mode."))),
             )
-            .child(div().id("install-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_3().pb_4().children(cards)))
+            .child(div().id("install-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_3().pb_4().children(results).children(cards)))
             .into_any_element()
     }
 }

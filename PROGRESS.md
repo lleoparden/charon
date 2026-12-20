@@ -91,3 +91,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P42. Install apps page: 45 winget apps in groups, 6 ready-made sets (Essentials/Developer/Designer/Gamer/Student/Office worker), already-installed detection; Settings moved under System. GUI-tested in test mode; real install not run.
 - [x] P43. Disks: firmware, RPM, hottest temp, power cycles, uncorrected errors (WMI, admin) + NVMe health log via IOCTL (data written/read, unsafe shutdowns; works without admin). fmt_size shows TB from 10 TB.
 - [x] P44. Debloat: 8 new tweaks (telemetry, activity history, Recall, feedback, auto-installed apps, Settings ads, Widgets, Copilot); HKLM only as Software\Policies values (test-enforced); one-click 'Debloat' turns on all ad + privacy tweaks (GUI-tested on test tweaks).
+- [x] P45. Install apps: search all of winget (Enter), Install per result (id validated: Publisher.Name chars only). GUI-tested search; install locked in test mode.
