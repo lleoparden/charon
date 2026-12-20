@@ -122,6 +122,10 @@ impl CharonApp {
             .flex_1()
             .min_h_0()
             .gap_3()
+            .child({
+                let on = self.tweaks.list.iter().filter(|(_, on)| *on).count();
+                h_flex().gap_3().items_center().child(div().text_sm().text_color(theme.muted_foreground).child(format!("{on} of {} on", self.tweaks.list.len()))).child(Button::new("tweaks-reset").small().ghost().label("Turn all off").disabled(on == 0).on_click(cx.listener(|this, _, window, cx| this.confirm_reset_tweaks(window, cx))))
+            })
             .child(div().id("tweaks").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_3().pb_4().children(cards)))
             // Notices go below the list so switches never jump under the pointer.
             .children(self.tweaks.error.clone().map(|e| div().text_sm().text_color(theme.danger).child(e)))
@@ -136,5 +140,24 @@ impl CharonApp {
                 )
             })
             .into_any_element()
+    }
+}
+
+impl CharonApp {
+    fn confirm_reset_tweaks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let entity = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |a, _, _| {
+            let entity = entity.clone();
+            a.title("Turn all tweaks off?").description("Every tweak that's on goes back to Windows' normal setting.").ok_text("Turn all off").show_cancel(true).on_ok(move |_, _, cx| {
+                let _ = entity.update(cx, |this, cx| {
+                    let errors: Vec<String> = this.tweaks.list.iter().filter(|(_, on)| *on).filter_map(|(t, _)| t.set(false).err().map(|e| format!("{}: {e:#}", t.name))).collect();
+                    this.tweaks.restart_hint |= this.tweaks.list.iter().any(|(t, on)| *on && t.needs_explorer_restart);
+                    this.tweaks.error = (!errors.is_empty()).then(|| errors.join("\n"));
+                    this.load_tweaks();
+                    cx.notify();
+                });
+                true
+            })
+        });
     }
 }
