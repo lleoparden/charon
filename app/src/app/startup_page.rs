@@ -172,7 +172,13 @@ impl CharonApp {
                     v_flex()
                         .gap_2()
                         .pb_4()
-                        .when(rows.is_empty(), |d| d.child(div().py_2().text_color(theme.muted_foreground).child("No programs in the Run list or Startup folders.")))
+                        .when(rows.is_empty(), |d| {
+                            d.child(if q.is_empty() {
+                                empty_state(IconName::Rocket, "Nothing starts with Windows", "No programs are in the Run list or the Startup folders. Windows starts as fast as it can.", None, cx)
+                            } else {
+                                empty_state(IconName::Search, "No matches", format!("Nothing that starts with Windows has \"{q}\" in its name or command."), None, cx)
+                            })
+                        })
                         .children(rows)
                         .child(tasks),
                 ),

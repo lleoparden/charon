@@ -305,7 +305,7 @@ impl CharonApp {
                 v_flex()
                     .gap_3()
                     .pb_4()
-                    .child(h_flex().gap_3().child(cpu).child(mem).child(sys))
+                    .child(h_flex().gap_3().items_stretch().child(cpu).child(mem).child(sys))
                     .child(check)
                     .child(top)
                     .child(disk_card)

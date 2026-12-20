@@ -135,8 +135,9 @@ impl CharonApp {
         }
         top = top.child(Button::new("dup-folder").small().ghost().icon(Icon::new(IconName::FolderOpen)).label("Folder…").disabled(running).on_click(cx.listener(|this, _, _, cx| this.pick_dupes_folder(cx))));
         let current = self.dupes.min_mb.max(1);
+        top = top.child(div().ml_3().text_sm().text_color(theme.muted_foreground).child("Files over"));
         for mb in [1u64, 10, 100] {
-            let b = Button::new(SharedString::from(format!("dup-min-{mb}"))).xsmall().label(format!("{mb} MB+")).disabled(running);
+            let b = Button::new(SharedString::from(format!("dup-min-{mb}"))).xsmall().label(format!("{mb} MB")).disabled(running);
             let b = if current == mb { b.outline().selected(true) } else { b.ghost() };
             top = top.child(b.on_click(cx.listener(move |this, _, _, cx| {
                 this.dupes.min_mb = mb;
@@ -159,11 +160,7 @@ impl CharonApp {
                 .child(div().text_xs().text_color(theme.muted_foreground).child(format!("{text} · {:.0} s", run.started.elapsed().as_secs_f32())))
                 .into_any_element()
         } else if self.dupes.root.is_none() {
-            div()
-                .py_8()
-                .text_color(theme.muted_foreground)
-                .child("Pick where to look. Charon compares files (of the size you pick) by their contents, not their names. Windows, program folders and AppData are skipped.")
-                .into_any_element()
+            empty_state(IconName::Copy, "Pick where to look", "Charon compares files of the size you pick by their contents, not their names. Windows, program folders and AppData are skipped.", None, cx)
         } else if self.dupes.groups.is_empty() {
             empty_state(IconName::CircleCheck, "No duplicates found", "Every file of that size or bigger is unique. Try a smaller minimum size or another folder.", None, cx)
         } else {

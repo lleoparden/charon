@@ -285,11 +285,7 @@ impl CharonApp {
         } else if let Some(scan) = self.analyzer.scan.clone() {
             self.results(scan, cx)
         } else {
-            div()
-                .py_8()
-                .text_color(theme.muted_foreground)
-                .child("Pick a drive to see what's using its space. Nothing is changed. Charon only reads.")
-                .into_any_element()
+            empty_state(IconName::ChartPie, "Pick a drive to scan", "See the folders and files using its space, biggest first. Charon only reads: nothing is changed.", None, cx)
         };
         v_flex().flex_1().min_h_0().gap_4().child(top).child(body).into_any_element()
     }
