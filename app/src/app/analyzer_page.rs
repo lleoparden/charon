@@ -346,6 +346,8 @@ impl CharonApp {
                                 show_in_explorer(&path)
                             })
                     })
+                    // Same width with or without the trash button, so the columns line up.
+                    .when(n.parent.is_none() || !charon_core::analyzer::can_delete(&path), |d| d.child(div().w(px(22.))))
                     .when(n.parent.is_some() && charon_core::analyzer::can_delete(&path), |d| {
                         let size = n.size;
                         d.child(

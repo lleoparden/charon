@@ -738,7 +738,9 @@ impl CharonApp {
             .child(p("Every move copies the files first, checks each one, and only then deletes the original. If anything fails, Charon puts everything back. If your PC turns off mid-move, Charon finishes or undoes it the next time it starts."))
             .child(p("Close a program before moving it. Keep the target drive connected: a program on a removed drive won't start until the drive is back."))
             .child(p("Charon never moves Windows' own folders or Microsoft Store apps (use Settings › Apps for those)."))
-            .child(div().text_xs().text_color(muted).child(format!("Version {} · Saved moves: {}", env!("CARGO_PKG_VERSION"), self.store.path().display())))
+            .child(p("Anything Charon deletes for you (uninstall leftovers, duplicates, files in the Disk Analyzer) goes to the Recycle Bin, and registry keys are saved to a .reg backup first. Cleanup is the exception: caches and temp files are deleted for good, which is what frees the space."))
+            .child(p("Tweaks and Startup changes are switches: flip them back any time."))
+            .child(div().text_xs().text_color(muted).child(format!("Version {} · Saved moves: {} · Registry backups: {}", env!("CARGO_PKG_VERSION"), self.store.path().display(), charon_core::uninstall::backup_dir().display())))
     }
 }
 
