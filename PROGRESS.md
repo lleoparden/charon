@@ -70,3 +70,5 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [ ] P23. Ideas: batch uninstall (quiet uninstall strings), CPU temps as admin, CLI mode for scheduled cleanup
 - [x] P24. Weekly automatic cleanup: charon.exe --auto-clean (safe default-on folder targets only, log in ProgramData\Charon\autoclean.log) + Settings switch creating Task 'Charon weekly cleanup' (GUI-tested, removed after).
 - [x] P25. Batch uninstall: tick programs, uninstallers run one after another, one combined leftover review (GUI-tested with 2 dummy apps, scratchpad\make-dummy-named.ps1).
+- [x] P26. Empty publisher registry key removed after leftovers; Cleanup 'Old downloads' (90+ days, Recycle Bin, never automatic).
+- [ ] P27 ideas: CPU temps need a driver (skip); maybe 'Restore point before big changes' (Checkpoint-Computer, admin); export Moved list; Ctrl+F search in Analyzer.
