@@ -99,3 +99,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P50. Window size/place remembered (checked: window.txt written); Start menu / Desktop shortcut switches in Settings (unit-tested create/remove).
 - [x] U1. UX: shared empty states (Moved w/ 'See programs', no-match filter, Uninstaller, Duplicates, Updates, Install search); Settings in cards; clearer shortcut labels; 'Clean' without '0 KB'. CHARON_PAGE test switch for click-free screenshots.
 - [x] U2. UX: equal-height PC Health cards; empty states for Disk Analyzer start, Duplicates start, Startup (and no-match); 'Files over 1/10/100 MB' label.
+- [x] U3. (ui-ux-pro-max guidance) Toasts: Copy path, shortcuts, short job results (no dialog to dismiss); Ignore update -> toast with Undo instead of silent; verified all icon buttons have tooltips; light theme checked. GUI-tested cleanup toast.

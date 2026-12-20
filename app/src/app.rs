@@ -533,6 +533,10 @@ impl CharonApp {
 
     fn show_result(&mut self, job: Job, window: &mut Window, cx: &mut Context<Self>) {
         match job.result {
+            // A one-line result doesn't need a dialog to click away; details and errors do.
+            Some(Ok(done)) if !done.body.contains('\n') && done.body.len() <= 90 => {
+                window.push_notification(gpui_kit::component::notification::Notification::success(done.body).title(done.title), cx)
+            }
             Some(Ok(done)) => alert(window, cx, done.title, done.body),
             Some(Err(e)) => alert(window, cx, job.fail_title, e),
             None => {}
@@ -950,8 +954,10 @@ impl CharonApp {
                             Ok(_) => charon_core::shortcut::remove(&lnk),
                             Err(e) => Err(e.into()),
                         };
-                        if let Err(e) = r {
-                            alert(window, cx, "Couldn't change the shortcut", format!("{e:#}"));
+                        match r {
+                            Err(e) => alert(window, cx, "Couldn't change the shortcut", format!("{e:#}")),
+                            Ok(()) if *v => toast(window, cx, if name == "Desktop" { "Shortcut added to the desktop" } else { "Charon added to the Start menu" }),
+                            Ok(()) => toast(window, cx, "Shortcut removed"),
                         }
                         cx.notify();
                     })))
@@ -1080,7 +1086,10 @@ where
     el.context_menu(move |m, _, _| {
         let (open, copy) = (path.clone(), path.clone());
         m.item(PopupMenuItem::new("Open file location").icon(IconName::FolderOpen).on_click(move |_, _, _| analyzer_page::show_in_explorer(&open)))
-            .item(PopupMenuItem::new("Copy path").icon(IconName::Copy).on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.display().to_string()))))
+            .item(PopupMenuItem::new("Copy path").icon(IconName::Copy).on_click(move |_, window, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy.display().to_string()));
+                toast(window, cx, "Path copied");
+            }))
     })
     .into_any_element()
 }
@@ -1158,4 +1167,9 @@ fn settings_card(title: &str, body: impl IntoElement, cx: &App) -> Div {
         .border_color(theme.border)
         .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(title.to_uppercase()))
         .child(body)
+}
+
+/// A short success message in the corner: feedback for quick actions that change nothing else on screen.
+pub(crate) fn toast(window: &mut Window, cx: &mut App, text: impl Into<SharedString>) {
+    window.push_notification(gpui_kit::component::notification::Notification::success(text.into()), cx);
 }

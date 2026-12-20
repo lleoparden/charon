@@ -83,15 +83,29 @@ impl CharonApp {
                 let rows: Vec<Div> = list
                     .iter()
                     .map(|u| {
-                        let (one, id) = (u.clone(), u.id.clone());
+                        let (one, id, name) = (u.clone(), u.id.clone(), u.name.clone());
                         let actions = h_flex()
                             .gap_2()
-                            .child(Button::new(SharedString::from(format!("ign-{}", u.id))).small().ghost().label("Ignore").tooltip("Stop showing updates for this app").on_click(cx.listener(move |this, _, _, cx| {
+                            .child(Button::new(SharedString::from(format!("ign-{}", u.id))).small().ghost().label("Ignore").tooltip("Stop showing updates for this app").on_click(cx.listener(move |_, _, window, cx| {
                                 let mut ids = load_ignored();
                                 ids.insert(id.clone());
                                 save_ignored(&ids);
+                                // Reversible, so no "are you sure": just offer Undo.
+                                let (undo_id, app) = (id.clone(), cx.entity().downgrade());
+                                window.push_notification(
+                                    gpui_kit::component::notification::Notification::info(format!("{name} updates are hidden")).action(move |_, _, cx| {
+                                        let (undo_id, app) = (undo_id.clone(), app.clone());
+                                        Button::new("undo-ignore").small().label("Undo").on_click(cx.listener(move |note, _, window, cx| {
+                                            let mut ids = load_ignored();
+                                            ids.remove(&undo_id);
+                                            save_ignored(&ids);
+                                            let _ = app.update(cx, |_, cx| cx.notify());
+                                            note.dismiss(window, cx);
+                                        }))
+                                    }),
+                                    cx,
+                                );
                                 cx.notify();
-                                let _ = this;
                             })))
                             .child(
                                 Button::new(SharedString::from(format!("upd-{}", u.id)))
