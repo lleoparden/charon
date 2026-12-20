@@ -167,6 +167,34 @@ pub fn targets() -> Vec<Target> {
             false,
             false,
         ),
+        t(
+            "app-caches",
+            "App caches",
+            "Caches of Discord, Spotify, Teams, Slack, VS Code and Steam's built-in browser. Close those apps first; they rebuild their caches.",
+            {
+                let roaming = env("APPDATA").unwrap_or_default();
+                let mut v = Vec::new();
+                for app in ["discord", "Slack", "Microsoft\\Teams", "Code"] {
+                    for c in ["Cache", "Code Cache", "GPUCache", "CachedData", "Service Worker\\CacheStorage"] {
+                        v.push(roaming.join(app).join(c));
+                    }
+                }
+                v.extend([local.join(r"Spotify\Data"), local.join(r"Steam\htmlcache"), local.join(r"Packages\MSTeams_8wekyb3d8bbwe\LocalCache")]);
+                v
+            },
+            Duration::ZERO,
+            false,
+            false,
+        ),
+        t(
+            "driver-installers",
+            "Driver installer leftovers",
+            "Files AMD and NVIDIA driver installers unpacked and left behind. Your installed drivers keep working.",
+            vec![PathBuf::from(format!("{}\\AMD", system_drive().display().to_string().trim_end_matches('\\'))), PathBuf::from(format!("{}\\NVIDIA", system_drive().display().to_string().trim_end_matches('\\'))), pdata.join(r"NVIDIA Corporation\Downloader")],
+            Duration::ZERO,
+            false,
+            false,
+        ),
         Target { id: "recycle", name: "Recycle Bin", about: "Files you deleted. Emptying it removes them for good.", kind: Kind::RecycleBin, keep_newer_than: Duration::ZERO, admin: false, default_on: false },
         Target {
             id: "old-downloads",
@@ -581,7 +609,8 @@ mod tests {
         for t in targets() {
             if let Kind::Folders(dirs) = &t.kind {
                 for d in dirs {
-                    assert!(d.components().count() >= 4, "{} -> {}", t.id, d.display());
+                    let min = if t.id == "driver-installers" { 3 } else { 4 }; // C:\AMD sits in the drive root on purpose
+                    assert!(d.components().count() >= min, "{} -> {}", t.id, d.display());
                 }
             }
         }
