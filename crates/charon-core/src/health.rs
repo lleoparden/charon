@@ -318,8 +318,41 @@ pub fn findings(s: &Snapshot, drives: &[crate::drives::Drive], disks: &[DiskHeal
     out
 }
 
+/// Windows is waiting for a restart to finish installing updates (readable without admin).
+pub fn reboot_pending() -> bool {
+    const KEYS: &[&str] = &[
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired",
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending",
+    ];
+    KEYS.iter().any(|k| crate::uninstall::RegPath::new(crate::uninstall::Hive::Hklm, *k).exists())
+}
+
+/// Findings from things other pages know: startup programs, Recycle Bin, pending restart.
+pub fn extra_findings(startup_on: usize, recycle_bytes: u64, reboot: bool) -> Vec<Finding> {
+    let mut out = Vec::new();
+    if reboot {
+        out.push(Finding { severity: Severity::Tip, text: "Windows is waiting for a restart to finish installing updates.".into(), action: "" });
+    }
+    if startup_on > 12 {
+        out.push(Finding { severity: Severity::Tip, text: format!("{startup_on} programs start with Windows. Turning off the ones you don't need makes startup faster."), action: "startup" });
+    }
+    if recycle_bytes > 5 * 1024 * 1024 * 1024 {
+        out.push(Finding { severity: Severity::Tip, text: format!("The Recycle Bin holds {:.1} GB. Empty it on the Cleanup page.", recycle_bytes as f64 / 1073741824.0), action: "cleanup" });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn extra_findings_thresholds() {
+        assert!(super::extra_findings(3, 0, false).is_empty());
+        let f = super::extra_findings(20, 6 << 30, true);
+        assert_eq!(f.len(), 3);
+        assert!(f.iter().any(|x| x.action == "startup") && f.iter().any(|x| x.action == "cleanup"));
+        let _ = super::reboot_pending(); // read-only
+    }
+
     use super::*;
 
     #[test]

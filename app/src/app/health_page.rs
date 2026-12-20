@@ -13,6 +13,7 @@ struct Slow {
     gpus: Vec<Gpu>,
     battery: Option<Battery>,
     done: bool,
+    extra: Vec<health::Finding>,
 }
 
 pub(super) struct Health {
@@ -49,7 +50,9 @@ impl CharonApp {
             let slow = h.slow.clone();
             std::thread::spawn(move || {
                 let (disks, gpus, battery) = (health::disk_health(), health::gpus(), health::battery());
-                *slow.lock().unwrap() = Slow { disks, gpus, battery, done: true };
+                let on = charon_core::startup::list(&charon_core::startup::Sources::system()).iter().filter(|i| i.enabled).count();
+                let extra = health::extra_findings(on, charon_core::cleanup::recycle_bin_size(), health::reboot_pending());
+                *slow.lock().unwrap() = Slow { disks, gpus, battery, done: true, extra };
             });
         }
         if h.last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
@@ -118,6 +121,7 @@ impl CharonApp {
         let s = self.health.latest.clone();
         let slow = self.health.slow.lock().unwrap();
         let (disks, gpus, battery, slow_done) = (slow.disks.clone(), slow.gpus.clone(), slow.battery.clone(), slow.done);
+        let extra = slow.extra.clone();
         drop(slow);
         let mem_pct = s.mem_used as f32 * 100. / s.mem_total.max(1) as f32;
         let big = |t: String| div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(t);
@@ -145,7 +149,11 @@ impl CharonApp {
             .child(small(format!("up since the last restart · {} · {}", s.os, s.host)));
 
         let drives = self.drives.clone();
-        let findings = health::findings(&s, &drives, &disks, battery.as_ref());
+        let mut findings = health::findings(&s, &drives, &disks, battery.as_ref());
+        if !extra.is_empty() {
+            findings.retain(|f| f.severity != Severity::Good);
+            findings.extend(extra);
+        }
         let mut check = self.card("Health check", cx);
         for (i, f) in findings.iter().enumerate() {
             check = check.child(self.finding_row(f, i, cx));
