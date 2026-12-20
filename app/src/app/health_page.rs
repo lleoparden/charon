@@ -181,6 +181,23 @@ impl CharonApp {
             if let Some(h) = d.power_on_hours {
                 extra.push(format!("{} h powered on", h));
             }
+            // CrystalDiskInfo-style details, on their own line.
+            let mut more = vec![];
+            if let Some(r) = d.rpm {
+                more.push(format!("{r} RPM"));
+            }
+            if let Some(t) = d.temp_max_c {
+                more.push(format!("hottest {t} °C"));
+            }
+            if let Some(c) = d.power_cycles {
+                more.push(format!("{c} power cycles"));
+            }
+            if let Some(e) = d.uncorrected_errors {
+                more.push(if e == 0 { "no uncorrected errors".to_string() } else { format!("{e} uncorrected errors") });
+            }
+            if !d.firmware.is_empty() {
+                more.push(format!("firmware {}", d.firmware));
+            }
             if extra.is_empty() && !self.admin {
                 extra.push("run as admin for temperature and wear".into());
             }
@@ -194,7 +211,8 @@ impl CharonApp {
                             .flex_1()
                             .min_w_0()
                             .child(div().text_sm().truncate().child(d.name.clone()))
-                            .child(small([format!("{} {}", d.media, d.bus).trim().to_string(), fmt_size(d.size)].into_iter().chain(extra.clone()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · "))),
+                            .child(small([format!("{} {}", d.media, d.bus).trim().to_string(), fmt_size(d.size)].into_iter().chain(extra.clone()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ")))
+                            .when(!more.is_empty(), |c| c.child(small(more.join(" · ")))),
                     )
                     .child(div().text_sm().text_color(color).child(d.health.clone())),
             );

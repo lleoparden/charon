@@ -119,7 +119,7 @@ pub fn specs_text(s: &Snapshot, disks: &[DiskHealth], gpus: &[Gpu], drives: &[cr
     t
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DiskHealth {
     pub name: String,
     /// "SSD", "HDD" or "".
@@ -133,12 +133,23 @@ pub struct DiskHealth {
     /// Percent of rated wear used (SSDs).
     pub wear: Option<u32>,
     pub power_on_hours: Option<u64>,
+    pub firmware: String,
+    /// Spindle speed of a hard disk.
+    pub rpm: Option<u32>,
+    /// Hottest the drive has been.
+    pub temp_max_c: Option<u32>,
+    /// Times the drive was powered up.
+    pub power_cycles: Option<u32>,
+    /// Read and write errors the drive could not correct: any at all is a bad sign.
+    pub uncorrected_errors: Option<u64>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct PhysicalDisk {
     device_id: Option<String>,
+    firmware_version: Option<String>,
+    spindle_speed: Option<u32>,
     friendly_name: Option<String>,
     media_type: Option<u16>,
     bus_type: Option<u16>,
@@ -153,6 +164,10 @@ struct Reliability {
     temperature: Option<u8>,
     wear: Option<u8>,
     power_on_hours: Option<u32>,
+    temperature_max: Option<u8>,
+    start_stop_cycle_count: Option<u32>,
+    read_errors_uncorrected: Option<u64>,
+    write_errors_uncorrected: Option<u64>,
 }
 
 fn bus_name(b: u16) -> &'static str {
@@ -173,8 +188,8 @@ fn bus_name(b: u16) -> &'static str {
 /// Disk health from Windows' storage service. Temperature, wear and hours need admin.
 pub fn disk_health() -> Vec<DiskHealth> {
     let Ok(wmi) = WMIConnection::with_namespace_path(r"ROOT\Microsoft\Windows\Storage") else { return Vec::new() };
-    let disks: Vec<PhysicalDisk> = wmi.raw_query("SELECT DeviceId, FriendlyName, MediaType, BusType, HealthStatus, Size FROM MSFT_PhysicalDisk").unwrap_or_default();
-    let rel: Vec<Reliability> = wmi.raw_query("SELECT DeviceId, Temperature, Wear, PowerOnHours FROM MSFT_StorageReliabilityCounter").unwrap_or_default();
+    let disks: Vec<PhysicalDisk> = wmi.raw_query("SELECT DeviceId, FriendlyName, MediaType, BusType, HealthStatus, Size, FirmwareVersion, SpindleSpeed FROM MSFT_PhysicalDisk").unwrap_or_default();
+    let rel: Vec<Reliability> = wmi.raw_query("SELECT DeviceId, Temperature, Wear, PowerOnHours, TemperatureMax, StartStopCycleCount, ReadErrorsUncorrected, WriteErrorsUncorrected FROM MSFT_StorageReliabilityCounter").unwrap_or_default();
     disks
         .into_iter()
         .map(|d| {
@@ -199,6 +214,15 @@ pub fn disk_health() -> Vec<DiskHealth> {
                 temp_c: r.and_then(|r| r.temperature).filter(|t| *t > 0).map(u32::from),
                 wear: r.and_then(|r| r.wear).map(u32::from),
                 power_on_hours: r.and_then(|r| r.power_on_hours).filter(|h| *h > 0).map(u64::from),
+                firmware: d.firmware_version.unwrap_or_default().trim().to_string(),
+                // u32::MAX means "unknown"; 0 means it's not a spinning disk.
+                rpm: d.spindle_speed.filter(|s| *s > 0 && *s != u32::MAX),
+                temp_max_c: r.and_then(|r| r.temperature_max).filter(|t| *t > 0).map(u32::from),
+                power_cycles: r.and_then(|r| r.start_stop_cycle_count).filter(|c| *c > 0),
+                uncorrected_errors: r.and_then(|r| match (r.read_errors_uncorrected, r.write_errors_uncorrected) {
+                    (None, None) => None,
+                    (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+                }),
             }
         })
         .collect()
@@ -289,6 +313,9 @@ pub fn findings(s: &Snapshot, drives: &[crate::drives::Drive], disks: &[DiskHeal
         if d.wear.is_some_and(|w| w >= 80) {
             out.push(f(Severity::Warning, format!("{} has used {}% of its rated life.", d.name, d.wear.unwrap()), ""));
         }
+        if let Some(n) = d.uncorrected_errors.filter(|n| *n > 0) {
+            out.push(f(Severity::Warning, format!("{} had {n} read or write errors it couldn't fix. Back up its files.", d.name), ""));
+        }
         if d.temp_c.is_some_and(|t| t >= 65) {
             out.push(f(Severity::Tip, format!("{} is running hot ({} °C).", d.name, d.temp_c.unwrap()), ""));
         }
@@ -372,9 +399,9 @@ mod tests {
     fn findings_flag_full_drive_and_bad_disk() {
         let s = Snapshot { mem_total: 100, mem_used: 50, uptime_secs: 3600, ..Default::default() };
         let c = crate::drives::Drive { letter: 'C', label: String::new(), free: 5, total: 100, removable: false };
-        let bad = DiskHealth { name: "Disk 1".into(), media: "SSD".into(), bus: "NVMe".into(), size: 1, health: "Unhealthy".into(), temp_c: None, wear: Some(90), power_on_hours: None };
+        let bad = DiskHealth { name: "Disk 1".into(), media: "SSD".into(), bus: "NVMe".into(), size: 1, health: "Unhealthy".into(), temp_c: None, wear: Some(90), power_on_hours: None, uncorrected_errors: Some(3), ..Default::default() };
         let f = findings(&s, &[c], &[bad], None);
-        assert_eq!(f.iter().filter(|x| x.severity == Severity::Warning).count(), 3, "{f:#?}");
+        assert_eq!(f.iter().filter(|x| x.severity == Severity::Warning).count(), 4, "{f:#?}");
         assert!(f.iter().any(|x| x.action == "cleanup"));
         let ok = findings(&s, &[], &[], None);
         assert_eq!(ok[0].severity, Severity::Good);
