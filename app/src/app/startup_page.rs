@@ -127,6 +127,11 @@ impl CharonApp {
                             .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(it.name.clone()))
                             .child(div().text_xs().text_color(theme.muted_foreground).truncate().child(format!("{}  ·  {}", it.source, it.command))),
                     )
+                    .children(
+                        charon_core::uninstall::split_command(&it.command).map(|(exe, _)| PathBuf::from(exe)).filter(|p| p.exists()).map(|exe| {
+                            Button::new(SharedString::from(format!("su-open-{i}"))).small().ghost().icon(Icon::new(IconName::FolderOpen)).tooltip("Show in Explorer").on_click(move |_, _, _| analyzer_page::show_in_explorer(&exe))
+                        }),
+                    )
                     .child(div().text_xs().text_color(theme.muted_foreground).child(if locked { "needs admin" } else if it.enabled { "On" } else { "Off" }))
                     .child(
                         Switch::new(SharedString::from(format!("su-{i}-{}", it.name)))

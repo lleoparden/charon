@@ -354,8 +354,14 @@ impl CharonApp {
                 let size = if app.size > 0 { fmt_size(app.size) } else { String::new() };
                 let id = app.key.display();
                 let (a1, a2) = (app.clone(), app.clone());
+                let folder = app.location.clone().filter(|l| l.is_dir());
                 let actions = h_flex()
                     .gap_2()
+                    .children(folder.map(|f| {
+                        Button::new(SharedString::from(format!("open-{id}"))).small().ghost().icon(Icon::new(IconName::FolderOpen)).tooltip("Open the install folder").on_click(move |_, _, _| {
+                            let _ = std::process::Command::new("explorer.exe").arg(&f).spawn();
+                        })
+                    }))
                     .child(
                         Button::new(SharedString::from(format!("left-{id}")))
                             .small()

@@ -78,3 +78,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P29. Health: restart pending / many startup programs / big Recycle Bin. Cleanup: Empty folders. Tweaks: Game Mode, mouse accel, Sticky Keys, clock seconds. v0.8.0.
 - [x] P30. Moved: freed-space summary. Duplicates: Keep newest (GUI-tested).
 - [x] P31. Cleanup: App caches (Discord/Spotify/Teams/Slack/VS Code/Steam web) 1.6 GB here; Driver installer leftovers (C:\AMD, C:\NVIDIA, NVIDIA Downloader) 323 MB here. Both off by default.
+- [x] P32. Show in Explorer buttons: Uninstaller (install folder), Startup (program file).
