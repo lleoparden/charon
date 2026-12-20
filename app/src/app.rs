@@ -215,7 +215,7 @@ impl CharonApp {
                 }
             }
         });
-        let file_filter = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("Filter by name, e.g. .mp4 or setup"));
+        let file_filter = cx.new(|cx| gpui_kit::component::input::InputState::new(window, cx).placeholder("Filter by name"));
         let file_query: Arc<Mutex<String>> = Default::default();
         let filter_sub = {
             let q = file_query.clone();
@@ -728,7 +728,8 @@ impl CharonApp {
         if items.is_empty() {
             return div().py_8().text_color(cx.theme().muted_foreground).child(empty.to_string()).into_any_element();
         }
-        let mut sorted: Vec<(Item, Option<u64>)> = items.iter().map(|i| (i.clone(), self.size_of(&i.path))).collect();
+        let q = self.file_query.lock().unwrap().clone();
+        let mut sorted: Vec<(Item, Option<u64>)> = items.iter().filter(|i| q.is_empty() || i.name.to_lowercase().contains(&q) || i.path.to_string_lossy().to_lowercase().contains(&q)).map(|i| (i.clone(), self.size_of(&i.path))).collect();
         sorted.sort_by(|a, b| b.1.unwrap_or(0).cmp(&a.1.unwrap_or(0)).then_with(|| a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase())));
         let busy = self.busy();
         let target = self.target;
@@ -761,7 +762,14 @@ impl CharonApp {
                 self.row(icon.clone(), item.name.clone(), subtitle, size_text, button, cx)
             })
             .collect();
-        div().id("item-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)).into_any_element()
+        let shown = rows.len();
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .gap_3()
+            .child(h_flex().gap_3().items_center().child(div().w(px(320.)).child(gpui_kit::component::input::Input::new(&self.file_filter).prefix(Icon::new(IconName::Search).small()).cleanable(true))).child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("{shown} of {}", items.len()))))
+            .child(div().id("item-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)))
+            .into_any_element()
     }
 
     fn moved_list(&self, cx: &mut Context<Self>) -> AnyElement {
