@@ -41,9 +41,9 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P10. Tweaks page: 11 HKCU tweaks + power plan. Test mode uses HKCU\Software\CharonTestTweaks.
 - [x] P11. Analyzer Recycle (analyzer::can_delete guard, GUI-tested on C:\CharonTest\DeleteMe) + Duplicates page (blake3, hard links ignored, GUI-tested on C:\CharonTest\Dupes)
 - [x] v0.2.0 released (https://github.com/lleoparden/charon/releases/tag/v0.2.0)
-- [x] P12 (built, NOT yet GUI-tested). Health extras: top processes (+End task w/ confirm), Copy PC specs, Repair tools (sfc, DISM RestoreHealth, flush DNS)
-- [ ] P13. Uninstaller: sort by name/size/date; Store apps tab (Get-AppxPackage / Remove-AppxPackage, current user)
-- [ ] P14. Settings: theme light/dark/system
+- [x] P12 (GUI-tested; End task + Repair locked in test mode). Health extras: top processes (+End task w/ confirm), Copy PC specs, Repair tools (sfc, DISM RestoreHealth, flush DNS)
+- [x] P13 (Store removal itself untested: no dummy AppX). Uninstaller: sort by name/size/date; Store apps tab (Get-AppxPackage / Remove-AppxPackage, current user)
+- [x] P14. Settings: theme light/dark/system
 - [ ] P15+. Keep researching
 
 ## Notes / log

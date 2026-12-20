@@ -141,6 +141,33 @@ fn alert(window: &mut Window, cx: &mut App, title: impl Into<SharedString>, desc
     window.open_alert_dialog(cx, move |a, _, _| a.title(t.clone()).description(d.clone()));
 }
 
+fn theme_file() -> PathBuf {
+    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(r"Charon\theme.txt")
+}
+
+/// "system", "light" or "dark".
+pub fn saved_theme() -> String {
+    std::fs::read_to_string(theme_file()).map(|s| s.trim().to_string()).unwrap_or_else(|_| "system".into())
+}
+
+pub fn apply_theme(choice: &str, cx: &mut App) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    match choice {
+        "light" => Theme::change(ThemeMode::Light, None, cx),
+        "dark" => Theme::change(ThemeMode::Dark, None, cx),
+        _ => Theme::sync_system_appearance(None, cx),
+    }
+}
+
+fn save_theme(choice: &str, cx: &mut App) {
+    let f = theme_file();
+    if let Some(d) = f.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(f, choice);
+    apply_theme(choice, cx);
+}
+
 /// Testing switch: `CHARON_TEST_ROOT=<folder>` lists only that folder instead of
 /// Program Files, keeps state there, and skips the admin check (dummy apps need none).
 fn test_root() -> Option<PathBuf> {
@@ -525,7 +552,7 @@ impl CharonApp {
                 self.nav_item("PC Health", IconName::Activity, Page::Health, cx),
                 self.nav_item("Tweaks", IconName::SlidersHorizontal, Page::Tweaks, cx),
             ])))
-            .child(SidebarGroup::new("Charon").child(SidebarMenu::new().child(self.nav_item("About", IconName::Info, Page::About, cx))))
+            .child(SidebarGroup::new("Charon").child(SidebarMenu::new().child(self.nav_item("Settings", IconName::Settings, Page::About, cx))))
             .footer(SidebarFooter::new().when_some(system, |this, c| {
                 let used = c.total.saturating_sub(c.free);
                 this.child(
@@ -731,9 +758,27 @@ impl CharonApp {
     fn about(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
         let p = |t: &str| div().text_sm().child(t.to_string());
+        let current = saved_theme();
+        let theme_buttons = ["system", "light", "dark"].map(|choice| {
+            let label = match choice {
+                "light" => "Light",
+                "dark" => "Dark",
+                _ => "Same as Windows",
+            };
+            let b = Button::new(SharedString::from(format!("theme-{choice}"))).small().label(label);
+            let b = if current == choice { b.primary() } else { b.outline() };
+            b.on_click(cx.listener(move |_, _, _, cx| {
+                save_theme(choice, cx);
+                cx.notify();
+            }))
+        });
         v_flex()
             .gap_3()
             .max_w(px(640.))
+            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("Appearance"))
+            .child(h_flex().gap_2().children(theme_buttons))
+            .child(div().h(px(8.)))
+            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("How Charon works"))
             .child(p("Charon moves a program's folder to another drive, then leaves a link (a Windows junction) at the old place. Windows, shortcuts, updaters and uninstallers keep using the old path, and the link sends them to the new drive. The space is freed on C:."))
             .child(p("Every move copies the files first, checks each one, and only then deletes the original. If anything fails, Charon puts everything back. If your PC turns off mid-move, Charon finishes or undoes it the next time it starts."))
             .child(p("Close a program before moving it. Keep the target drive connected: a program on a removed drive won't start until the drive is back."))
@@ -758,7 +803,7 @@ impl Render for CharonApp {
             Page::Updates => ("Updates", "Apps with newer versions, found by winget. Update one, or all at once."),
             Page::Tweaks => ("Tweaks", "Small Windows settings that make it calmer and quicker. Each one can be switched back."),
             Page::Dupes => ("Duplicates", "Identical files in more than one place. Keep one copy, send the rest to the Recycle Bin."),
-            Page::About => ("About Charon", "How moving works, and what Charon won't touch."),
+            Page::About => ("Settings", "How Charon looks, how it keeps your files safe, and where it keeps its records."),
         };
         let content: AnyElement = match self.page {
             Page::Programs => self.item_list(&self.programs, IconName::Package, "No programs found in Program Files.", cx),

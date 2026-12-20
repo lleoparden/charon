@@ -12,7 +12,7 @@ fn main() {
     }
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(|cx| {
         gpui_kit::init(cx);
-        gpui_kit::component::Theme::sync_system_appearance(None, cx);
+        app::apply_theme(&app::saved_theme(), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(None, size(px(1060.), px(720.)), cx)),
             window_min_size: Some(size(px(780.), px(520.))),
