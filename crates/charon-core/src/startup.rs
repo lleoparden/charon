@@ -107,9 +107,83 @@ pub fn set_enabled(item: &StartupItem, on: bool) -> Result<()> {
     k.set_raw_value(&item.value, &RegValue { bytes: bytes.into(), vtype: REG_BINARY }).with_context(|| format!("Cannot change {}", item.name))
 }
 
+/// A Task Scheduler task that starts when you sign in or when Windows starts
+/// (many updaters and tray tools use these instead of the Run key).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogonTask {
+    pub name: String,
+    pub path: String,
+    pub command: String,
+    pub enabled: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct RawTask {
+    #[serde(rename = "TaskName")]
+    name: String,
+    #[serde(rename = "TaskPath")]
+    path: String,
+    #[serde(rename = "State")]
+    state: String,
+    #[serde(rename = "Exec", default)]
+    exec: Option<String>,
+}
+
+fn ps(script: &str) -> Result<std::process::Output> {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", script]).creation_flags(0x0800_0000).output().context("Could not run PowerShell")
+}
+
+/// PowerShell single-quoted string.
+fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// Logon/boot tasks that aren't Microsoft's own.
+pub fn logon_tasks() -> Result<Vec<LogonTask>> {
+    let out = ps("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\\Microsoft\\*' -and ($_.Triggers | Where-Object { $_.CimClass.CimClassName -in 'MSFT_TaskLogonTrigger','MSFT_TaskBootTrigger' }) } | Select-Object TaskName, TaskPath, @{n='State';e={[string]$_.State}}, @{n='Exec';e={[string]($_.Actions | Select-Object -First 1).Execute}} | ConvertTo-Json -Compress")?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    let raw: Vec<RawTask> = if text.starts_with('[') { serde_json::from_str(text)? } else { vec![serde_json::from_str(text)?] };
+    let mut v: Vec<LogonTask> = raw.into_iter().map(|r| LogonTask { enabled: r.state != "Disabled", command: r.exec.unwrap_or_default().trim_matches('"').to_string(), name: r.name, path: r.path }).collect();
+    v.sort_by_key(|t| t.name.to_lowercase());
+    Ok(v)
+}
+
+pub fn set_task_enabled(t: &LogonTask, on: bool) -> Result<()> {
+    if t.path.to_lowercase().starts_with("\\microsoft\\") {
+        anyhow::bail!("Windows' own tasks stay as they are.");
+    }
+    let verb = if on { "Enable-ScheduledTask" } else { "Disable-ScheduledTask" };
+    let out = ps(&format!("{verb} -TaskName {} -TaskPath {} -ErrorAction Stop | Out-Null", quote(&t.name), quote(&t.path)))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        anyhow::bail!("Couldn't change {}: {}", t.name, err.lines().find(|l| !l.trim().is_empty()).unwrap_or("access denied (it may need admin)").trim());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logon_tasks_toggle() {
+        // Uses the "Charon Dummy Task" made for testing (skips if it isn't there).
+        let tasks = logon_tasks().unwrap();
+        assert!(tasks.iter().all(|t| !t.path.to_lowercase().starts_with("\\microsoft\\")));
+        let Some(t) = tasks.into_iter().find(|t| t.name == "Charon Dummy Task") else { return };
+        set_task_enabled(&t, false).unwrap();
+        assert!(!logon_tasks().unwrap().iter().find(|x| x.name == t.name).unwrap().enabled);
+        set_task_enabled(&t, true).unwrap();
+        assert!(logon_tasks().unwrap().iter().find(|x| x.name == t.name).unwrap().enabled);
+        assert_eq!(quote("it's"), "'it''s'");
+        let ms = LogonTask { path: "\\Microsoft\\Windows\\".into(), ..t };
+        assert!(set_task_enabled(&ms, false).is_err());
+    }
 
     #[test]
     fn lists_and_toggles_like_task_manager() {

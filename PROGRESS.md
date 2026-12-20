@@ -52,7 +52,7 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [-] WSL mover SKIPPED: `wsl --manage X --move` (non-admin) moved the vhdx but left the registry pointing at C: (E_ACCESSDENIED).
   Test distro cleaned up. Needs `wsl --shutdown` first too. Tip text instead.
 - [x] uv cache added to developer caches.
-- [ ] P20. Analyzer "Suggestions" tab: known big movable/cleanable folders + tips (Docker, WSL, Steam)
+- [x] P20 (v0.4.0 released). Analyzer "Suggestions" tab: known big movable/cleanable folders + tips (Docker, WSL, Steam)
 - [ ] P19+. Keep researching
 
 ## Notes / log
@@ -65,3 +65,6 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - Blocked "Microsoft" (Edge/WebView2) and "Microsoft Office"; driver vendors get a caution line in the confirm dialog.
 
 - LESSON: never Remove-Item -Recurse a test folder that may be a junction (PS 5.1). Check LinkType or use Charon's own Move back.
+- [x] P21. Startup: Task Scheduler logon/boot tasks (non-Microsoft) with on/off (GUI-tested on 'Charon Dummy Task', removed after).
+- [ ] P22. Analyzer: 'grew since last scan' per folder (save top-level sizes per drive in %ProgramData%\Charon\scans)
+- [ ] P23. Ideas: batch uninstall (quiet uninstall strings), CPU temps as admin, CLI mode for scheduled cleanup
