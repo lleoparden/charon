@@ -80,3 +80,4 @@ Test destructive features only on dummy data (C:\CharonTest, HKCU\...\Uninstall\
 - [x] P31. Cleanup: App caches (Discord/Spotify/Teams/Slack/VS Code/Steam web) 1.6 GB here; Driver installer leftovers (C:\AMD, C:\NVIDIA, NVIDIA Downloader) 323 MB here. Both off by default.
 - [x] P32. Show in Explorer buttons: Uninstaller (install folder), Startup (program file).
 - [x] P33. Tweaks: Start Recommended tips, Copilot button, Task View button.
+- [x] P34. Settings: Open Charon's records / Open registry backups buttons.

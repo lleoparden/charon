@@ -918,6 +918,17 @@ impl CharonApp {
             .child(p("Anything Charon deletes for you (uninstall leftovers, duplicates, files in the Disk Analyzer) goes to the Recycle Bin, and registry keys are saved to a .reg backup first. Cleanup is the exception: caches and temp files are deleted for good, which is what frees the space."))
             .child(p("Tweaks and Startup changes are switches: flip them back any time."))
             .child(div().text_xs().text_color(muted).child(format!("Version {} · Saved moves: {} · Registry backups: {}", env!("CARGO_PKG_VERSION"), self.store.path().display(), charon_core::uninstall::backup_dir().display())))
+            .child(h_flex().gap_2().child({
+                let dir = self.store.path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
+                Button::new("open-records").small().outline().icon(Icon::new(IconName::FolderOpen)).label("Open Charon's records").on_click(move |_, _, _| {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+                })
+            }).child(Button::new("open-backups").small().outline().icon(Icon::new(IconName::FolderOpen)).label("Open registry backups").on_click(|_, _, _| {
+                let dir = charon_core::uninstall::backup_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+            })))
     }
 }
 
