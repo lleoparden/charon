@@ -142,6 +142,78 @@ pub struct DiskHealth {
     pub power_cycles: Option<u32>,
     /// Read and write errors the drive could not correct: any at all is a bad sign.
     pub uncorrected_errors: Option<u64>,
+    /// From the NVMe health log: everything ever written to / read from the drive.
+    pub written: Option<u64>,
+    pub read: Option<u64>,
+    /// Times power was cut without a proper shutdown.
+    pub unsafe_shutdowns: Option<u64>,
+}
+
+/// The NVMe SMART / health log (page 2) fields Charon shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NvmeLog {
+    temp_c: u32,
+    used_pct: u32,
+    read: u64,
+    written: u64,
+    power_cycles: u64,
+    power_on_hours: u64,
+    unsafe_shutdowns: u64,
+    media_errors: u64,
+}
+
+fn parse_nvme_log(b: &[u8]) -> Option<NvmeLog> {
+    if b.len() < 176 {
+        return None;
+    }
+    // Counters are 128-bit little-endian; the low 64 bits are plenty.
+    let n = |at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+    // Data units are thousands of 512-byte blocks.
+    Some(NvmeLog {
+        temp_c: u32::from(u16::from_le_bytes([b[1], b[2]])).saturating_sub(273),
+        used_pct: u32::from(b[5]),
+        read: n(32).saturating_mul(512_000),
+        written: n(48).saturating_mul(512_000),
+        power_cycles: n(112),
+        power_on_hours: n(128),
+        unsafe_shutdowns: n(144),
+        media_errors: n(160),
+    })
+}
+
+/// Reads an NVMe drive's health log through IOCTL_STORAGE_QUERY_PROPERTY (read-only).
+fn nvme_log(disk: &str) -> Option<NvmeLog> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
+    if disk.is_empty() || !disk.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let path: Vec<u16> = format!(r"\\.\PhysicalDrive{disk}").encode_utf16().chain([0]).collect();
+    // No access rights needed just to ask the drive about itself.
+    let h = unsafe { CreateFileW(path.as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut()) };
+    if h == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    // STORAGE_PROPERTY_QUERY (8 bytes) + STORAGE_PROTOCOL_SPECIFIC_DATA (40) + the 512-byte log.
+    let mut buf = vec![0u8; 8 + 40 + 512];
+    let put = |b: &mut [u8], at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    put(&mut buf, 0, 50); // StorageDeviceProtocolSpecificProperty
+    put(&mut buf, 4, 0); // PropertyStandardQuery
+    put(&mut buf, 8, 3); // ProtocolTypeNvme
+    put(&mut buf, 12, 2); // NVMeDataTypeLogPage
+    put(&mut buf, 16, 2); // log page 2: SMART / health
+    put(&mut buf, 24, 40); // data follows this struct
+    put(&mut buf, 28, 512);
+    let mut got = 0u32;
+    let ok = unsafe { DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, buf.as_ptr().cast(), buf.len() as u32, buf.as_mut_ptr().cast(), buf.len() as u32, &mut got, std::ptr::null_mut()) };
+    unsafe { CloseHandle(h) };
+    // The reply is STORAGE_PROTOCOL_DATA_DESCRIPTOR: 8-byte header, then the same 40-byte struct, then the log.
+    if ok == 0 || (got as usize) < 48 + 176 {
+        return None;
+    }
+    parse_nvme_log(&buf[48..])
 }
 
 #[derive(Deserialize)]
@@ -194,7 +266,8 @@ pub fn disk_health() -> Vec<DiskHealth> {
         .into_iter()
         .map(|d| {
             let r = rel.iter().find(|r| r.device_id.is_some() && r.device_id == d.device_id);
-            DiskHealth {
+            let nv = if d.bus_type == Some(17) { d.device_id.as_deref().and_then(nvme_log) } else { None };
+            let mut h = DiskHealth {
                 name: d.friendly_name.unwrap_or_default(),
                 media: match d.media_type {
                     Some(3) => "HDD",
@@ -223,7 +296,18 @@ pub fn disk_health() -> Vec<DiskHealth> {
                     (None, None) => None,
                     (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
                 }),
+                ..Default::default()
+            };
+            // Windows' counters need admin; the NVMe log fills the gaps and adds data written.
+            if let Some(n) = nv {
+                h.temp_c = h.temp_c.or((n.temp_c > 0).then_some(n.temp_c));
+                h.wear = h.wear.or(Some(n.used_pct));
+                h.power_on_hours = h.power_on_hours.or(Some(n.power_on_hours));
+                h.power_cycles = h.power_cycles.or(u32::try_from(n.power_cycles).ok());
+                h.uncorrected_errors = h.uncorrected_errors.or(Some(n.media_errors));
+                (h.written, h.read, h.unsafe_shutdowns) = (Some(n.written), Some(n.read), Some(n.unsafe_shutdowns));
             }
+            h
         })
         .collect()
 }
@@ -405,6 +489,18 @@ mod tests {
         assert!(f.iter().any(|x| x.action == "cleanup"));
         let ok = findings(&s, &[], &[], None);
         assert_eq!(ok[0].severity, Severity::Good);
+    }
+
+    #[test]
+    fn parses_nvme_health_log() {
+        let mut b = vec![0u8; 512];
+        b[1..3].copy_from_slice(&313u16.to_le_bytes()); // 40 °C
+        b[5] = 3;
+        b[48..56].copy_from_slice(&2_000_000u64.to_le_bytes());
+        b[144..152].copy_from_slice(&7u64.to_le_bytes());
+        let n = parse_nvme_log(&b).unwrap();
+        assert_eq!((n.temp_c, n.used_pct, n.written, n.unsafe_shutdowns), (40, 3, 1_024_000_000_000, 7));
+        assert!(parse_nvme_log(&b[..100]).is_none());
     }
 
     #[test]

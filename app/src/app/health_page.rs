@@ -189,11 +189,20 @@ impl CharonApp {
             if let Some(t) = d.temp_max_c {
                 more.push(format!("hottest {t} °C"));
             }
+            if let Some(w) = d.written {
+                more.push(format!("{} written", fmt_size(w)));
+            }
+            if let Some(r) = d.read {
+                more.push(format!("{} read", fmt_size(r)));
+            }
             if let Some(c) = d.power_cycles {
                 more.push(format!("{c} power cycles"));
             }
             if let Some(e) = d.uncorrected_errors {
                 more.push(if e == 0 { "no uncorrected errors".to_string() } else { format!("{e} uncorrected errors") });
+            }
+            if let Some(u) = d.unsafe_shutdowns {
+                more.push(format!("{u} unsafe shutdowns"));
             }
             if !d.firmware.is_empty() {
                 more.push(format!("firmware {}", d.firmware));

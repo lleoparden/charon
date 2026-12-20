@@ -1,4 +1,4 @@
-//! The Charon window: sidebar, lists, drive picker, progress and dialogs.
+﻿//! The Charon window: sidebar, lists, drive picker, progress and dialogs.
 //! All moving happens on a worker thread; a short ticker repaints progress.
 
 use charon_core::drives::{self, Drive};
@@ -136,7 +136,9 @@ pub struct CharonApp {
 pub fn fmt_size(b: u64) -> String {
     const K: f64 = 1024.0;
     let f = b as f64;
-    if f >= K * K * K {
+    if f >= 10.0 * K * K * K * K {
+        format!("{:.1} TB", f / (K * K * K * K))
+    } else if f >= K * K * K {
         format!("{:.1} GB", f / (K * K * K))
     } else if f >= K * K {
         format!("{:.0} MB", f / (K * K))
@@ -1015,6 +1017,7 @@ mod tests {
         assert_eq!(fmt_size(500), "0 KB");
         assert_eq!(fmt_size(5 * 1024 * 1024), "5 MB");
         assert_eq!(fmt_size(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
+        assert_eq!(fmt_size(12 << 40), "12.0 TB");
     }
 }
 
