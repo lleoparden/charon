@@ -192,6 +192,9 @@ pub fn all() -> Vec<Tweak> {
             sets: vec![RegSet { key: hkcu(r"Control Panel\Accessibility\StickyKeys"), name: "Flags", on: Val::Str("506"), off: Val::Str("510") }],
             needs_explorer_restart: false,
         },
+        Tweak { id: "start-recommended", group: "Ads and suggestions", name: "No tips in Start's Recommended", about: "Start stops recommending apps and tips in its Recommended section.", sets: vec![dw(ADV, "Start_IrisRecommendations", 0, 1)], needs_explorer_restart: false },
+        Tweak { id: "copilot-button", group: "Taskbar", name: "Hide the Copilot button", about: "Removes the Copilot button from the taskbar.", sets: vec![dw(ADV, "ShowCopilotButton", 0, 1)], needs_explorer_restart: false },
+        Tweak { id: "taskview-button", group: "Taskbar", name: "Hide the Task View button", about: "Removes the Task View button from the taskbar (Win+Tab still works).", sets: vec![dw(ADV, "ShowTaskViewButton", 0, 1)], needs_explorer_restart: false },
         Tweak { id: "clock-seconds", group: "Taskbar", name: "Seconds on the clock", about: "The taskbar clock shows seconds.", sets: vec![dw(ADV, "ShowSecondsInSystemClock", 1, 0)], needs_explorer_restart: false },
     ]
 }
