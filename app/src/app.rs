@@ -169,6 +169,8 @@ pub struct CharonApp {
     tweaks: tweaks_page::Tweaks,
     dupes: dupes_page::Dupes,
     _ticker: Task<()>,
+    /// The "still working" warning is open; it's pointless once the job is done.
+    close_asked: bool,
     /// Holds keyboard focus when no text box has it, so shortcuts always work.
     keys: FocusHandle,
 }
@@ -301,6 +303,7 @@ impl CharonApp {
             tweaks: Default::default(),
             dupes: Default::default(),
             _ticker: ticker,
+            close_asked: false,
             keys: {
                 let h = cx.focus_handle();
                 window.focus(&h, cx);
@@ -313,6 +316,7 @@ impl CharonApp {
             if !me.upgrade().is_some_and(|a| a.read(cx).busy()) {
                 return true;
             }
+            let _ = me.update(cx, |a, _| a.close_asked = true);
             window.open_alert_dialog(cx, |a, _, _| {
                 a.title("Charon is still working")
                     .description("Closing now stops it halfway. An unfinished move is undone the next time Charon starts, and no files are lost. An uninstaller or installer that's running keeps going by itself.")
@@ -634,6 +638,9 @@ impl CharonApp {
     }
 
     fn show_result(&mut self, job: Job, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.close_asked) {
+            window.close_all_dialogs(cx);
+        }
         match job.result {
             // A one-line result doesn't need a dialog to click away; details and errors do.
             Some(Ok(done)) if !done.body.contains('\n') && done.body.len() <= 90 => {

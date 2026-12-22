@@ -49,14 +49,17 @@ release lists the SHA-256 of the exe.
 
 ## Safety
 
-- **Moves** copy first, check every file, and only then delete the original. Any failure puts
-  everything back. A move cut off by a crash is finished or undone on the next start (journal in
+- **Moves** copy first, compare every file with the original byte for byte, write the copy to disk,
+  and only then delete the original. Windows permissions come along, so a program from Program Files
+  stays read-only to other programs. Any failure puts everything back. A move cut off by a crash is finished or undone on the next start (journal in
   `%ProgramData%\Charon\state.json`).
 - **Removals** (leftovers, duplicates, analyzer files) go to the Recycle Bin. Registry keys are
   exported to `%ProgramData%\Charon\backups\*.reg` first. Leftovers match by exact name only.
 - **Cleanup** empties only known cache folders, and skips links, files in use and recent temp files.
 - **Tweaks** change your user settings, or machine settings only as Windows policy values; every
   one can be switched back.
+- **Running as admin**, Charon starts Windows' tools and loads its DLLs only from Windows' own folders,
+  never from the folder it sits in.
 - Windows' own folders and Program Files roots are never moved or deleted.
 
 ## Build
