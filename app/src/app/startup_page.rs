@@ -49,7 +49,7 @@ impl CharonApp {
         let theme = cx.theme().clone();
         let state = self.startup.tasks.lock().unwrap().clone();
         let body: Vec<AnyElement> = match state {
-            None => vec![div().p_3().text_size(ui::XS).text_color(theme.muted_foreground).child("Reading Task Scheduler…").into_any_element()],
+            None => vec![div().p_3().text_size(ui::XS).text_color(theme.muted_foreground).child("Looking…").into_any_element()],
             Some(Err(e)) => vec![div().p_3().text_size(ui::SM).text_color(theme.danger).child(e).into_any_element()],
             Some(Ok(tasks)) if tasks.is_empty() => vec![div().p_3().text_size(ui::XS).text_color(theme.muted_foreground).child("None.").into_any_element()],
             Some(Ok(tasks)) => tasks
@@ -70,7 +70,7 @@ impl CharonApp {
                                 .flex_1()
                                 .min_w_0()
                                 .child(div().text_size(ui::SM).font_weight(FontWeight::MEDIUM).truncate().child(t.name.clone()))
-                                .child(div().text_size(ui::XS).text_color(theme.muted_foreground).truncate().child(format!("Task Scheduler {}  ·  {}", t.path, t.command))),
+                                .child(div().text_size(ui::XS).text_color(theme.muted_foreground).truncate().child(t.command.clone())),
                         )
                         .child(div().text_size(ui::XS).text_color(theme.muted_foreground).child(if t.enabled { "On" } else { "Off" }))
                         .child(Switch::new(SharedString::from(format!("task-{i}-{}", t.name))).checked(t.enabled).on_change(cx.listener(move |this, v: &bool, _, cx| {
@@ -83,7 +83,7 @@ impl CharonApp {
         };
         v_flex()
             .gap_2()
-            .child(ui::section_title("Also starts with Windows (Task Scheduler)", cx))
+            .child(ui::section_title("Opened by a Windows schedule", cx))
             .children(ui::list_panel(body, cx))
             .into_any_element()
     }
@@ -124,7 +124,7 @@ impl CharonApp {
                             .flex_1()
                             .min_w_0()
                             .child(div().text_size(ui::SM).font_weight(FontWeight::MEDIUM).truncate().child(it.name.clone()))
-                            .child(div().text_size(ui::XS).text_color(theme.muted_foreground).truncate().child(format!("{}  ·  {}", it.source, it.command))),
+                            .child(div().text_size(ui::XS).text_color(theme.muted_foreground).truncate().child(menu_exe.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| it.command.clone()))),
                     )
                     .children(
                         charon_core::uninstall::split_command(&it.command).map(|(exe, _)| PathBuf::from(exe)).filter(|p| p.exists()).map(|exe| {
@@ -153,7 +153,7 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(format!("{on} of {} start with Windows. Turning one off doesn't uninstall it; you can turn it back on any time.", self.startup.items.len())))
+                    .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(format!("{on} of {} are on", self.startup.items.len())))
                     .child(Button::new("su-refresh").small().ghost().icon(Icon::new(IconName::RefreshCw)).tooltip("Refresh").on_click(cx.listener(|this, _, _, cx| {
                         this.load_startup();
                         cx.notify();
@@ -166,7 +166,7 @@ impl CharonApp {
                     v_flex()
                         .when(rows.is_empty(), |d| {
                             d.child(if q.is_empty() {
-                                empty_state(IconName::Rocket, "Nothing starts with Windows", "No programs are in the Run list or the Startup folders. Windows starts as fast as it can.", None, cx)
+                                empty_state(IconName::Rocket, "Nothing starts with Windows", "No app opens by itself, so Windows starts as fast as it can.", None, cx)
                             } else {
                                 empty_state(IconName::Search, "No matches", format!("Nothing that starts with Windows has \"{q}\" in its name or command."), None, cx)
                             })

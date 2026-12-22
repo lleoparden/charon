@@ -230,7 +230,7 @@ impl CharonApp {
     pub(super) fn analyzer_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let scanning = self.analyzer.running.is_some();
-        let mut top = h_flex().gap_2().items_center().flex_wrap().child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Scan"));
+        let mut top = h_flex().gap_2().items_center().flex_wrap().child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Look at"));
         for d in &self.drives {
             let letter = d.letter;
             top = top.child(
@@ -419,7 +419,7 @@ impl CharonApp {
                                     .small()
                                     .ghost()
                                     .icon(Icon::new(IconName::ArrowLeftRight))
-                                    .tooltip(format!("Move to {}: (keeps working through a link)", target.unwrap_or('?')))
+                                    .tooltip(format!("Move to {}: (it keeps working)", target.unwrap_or('?')))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
                                         this.analyzer.pending_move = Some((id, path.clone()));
@@ -565,7 +565,7 @@ impl CharonApp {
                 let n = self.analyzer.picked.len();
                 d.child(Button::new("recycle-picked").small().primary().icon(Icon::new(IconName::Trash)).label(format!("Move {n} to Recycle Bin")).on_click(cx.listener(|this, _, window, cx| this.confirm_recycle_picked(window, cx))))
             })
-            .child(Button::new("export-largest").small().ghost().icon(Icon::new(IconName::Download)).label("Export CSV").on_click(cx.listener({
+            .child(Button::new("export-largest").small().ghost().icon(Icon::new(IconName::Download)).label("Save as a list").on_click(cx.listener({
                 let matches = matches.clone();
                 move |this, _, _, cx| {
                     let Some(scan) = this.analyzer.scan.clone() else { return };
@@ -726,7 +726,7 @@ impl CharonApp {
                     }
                     analyzer::Advice::Clean => (
                         IconName::Sparkles,
-                        Button::new(SharedString::from(format!("sg-{i}"))).small().outline().label("Open Cleanup").on_click(cx.listener(|this, _, _, cx| {
+                        Button::new(SharedString::from(format!("sg-{i}"))).small().outline().label("Clean up junk").on_click(cx.listener(|this, _, _, cx| {
                             this.page = Page::Cleanup;
                             cx.notify();
                         })).into_any_element(),
@@ -756,7 +756,7 @@ impl CharonApp {
             .flex_1()
             .min_h_0()
             .gap_3()
-            .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(format!("{} could be freed here. Moves keep everything working through a link.", fmt_size(total))))
+            .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(format!("{} could be freed here. Moved programs open as before.", fmt_size(total))))
             .child(div().id("suggestions").flex_1().min_h_0().overflow_y_scroll().child(v_flex().children(ui::list_panel(rows, cx))))
             .into_any_element()
     }

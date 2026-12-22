@@ -40,7 +40,7 @@ impl CharonApp {
 
     pub(super) fn confirm_restart_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.open_alert_dialog(cx, |a, _, _| {
-            a.title("Restart Explorer?").description("The taskbar and desktop disappear for a moment, and open File Explorer windows close. Your programs keep running.").ok_text("Restart").show_cancel(true).on_ok(|_, _, _| {
+            a.title("Restart the taskbar?").description("The taskbar and desktop disappear for a moment, and open File Explorer windows close. Your programs keep running.").ok_text("Restart").show_cancel(true).on_ok(|_, _, _| {
                 let _ = tweaks::restart_explorer();
                 true
             })
@@ -101,8 +101,8 @@ impl CharonApp {
             })
             .collect();
         cards.push(
-            ui::panel("Power plan", cx)
-                .child(div().text_size(ui::XS).text_color(theme.muted_foreground).child("High performance keeps the processor at full speed: snappier, but uses more power. Balanced is best for most PCs."))
+            ui::panel("Speed or battery life", cx)
+                .child(div().text_size(ui::XS).text_color(theme.muted_foreground).child("High performance is snappier but uses more power. Balanced is best for most PCs."))
                 .child(h_flex().gap_2().flex_wrap().children(plans))
                 .into_any_element(),
         );
@@ -113,7 +113,7 @@ impl CharonApp {
             .child({
                 let on = self.tweaks.list.iter().filter(|(_, on)| *on).count();
                 let debloat_left = self.tweaks.list.iter().filter(|(t, on)| !*on && is_debloat(t)).count();
-                h_flex().gap_3().items_center().child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(format!("{on} of {} on", self.tweaks.list.len()))).child(Button::new("tweaks-debloat").small().primary().icon(Icon::new(IconName::Sparkles)).label("Debloat").tooltip("Turn on every ad, privacy and AI tweak").disabled(debloat_left == 0).on_click(cx.listener(|this, _, window, cx| this.confirm_debloat_tweaks(window, cx)))).child(Button::new("tweaks-reset").small().ghost().label("Turn all off").disabled(on == 0).on_click(cx.listener(|this, _, window, cx| this.confirm_reset_tweaks(window, cx))))
+                h_flex().gap_3().items_center().child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(format!("{on} of {} on", self.tweaks.list.len()))).child(Button::new("tweaks-debloat").small().primary().icon(Icon::new(IconName::Sparkles)).label("Turn off all ads, tracking and AI").tooltip("Switches on everything below that does that. You see the list first.").disabled(debloat_left == 0).on_click(cx.listener(|this, _, window, cx| this.confirm_debloat_tweaks(window, cx)))).child(Button::new("tweaks-reset").small().ghost().label("Undo everything").disabled(on == 0).on_click(cx.listener(|this, _, window, cx| this.confirm_reset_tweaks(window, cx))))
             })
             .child(div().id("tweaks").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_3().pb_4().children(cards)))
             // Notices go below the list so switches never jump under the pointer.
@@ -124,8 +124,8 @@ impl CharonApp {
                         .gap_3()
                         .items_center()
                         .pb_4()
-                        .child(div().flex_1().text_size(ui::SM).child("Some changes show after Explorer restarts."))
-                        .child(Button::new("restart-explorer").small().outline().label("Restart Explorer").on_click(cx.listener(|this, _, window, cx| this.confirm_restart_explorer(window, cx)))),
+                        .child(div().flex_1().text_size(ui::SM).child("Some changes show after the taskbar restarts."))
+                        .child(Button::new("restart-explorer").small().outline().label("Restart taskbar").on_click(cx.listener(|this, _, window, cx| this.confirm_restart_explorer(window, cx)))),
                 )
             })
             .into_any_element()
@@ -135,11 +135,11 @@ impl CharonApp {
 impl CharonApp {
     fn confirm_debloat_tweaks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let names: Vec<&str> = self.tweaks.list.iter().filter(|(t, on)| !*on && is_debloat(t)).map(|(t, _)| t.name).collect();
-        let desc: SharedString = format!("{}\n\nEach one can be switched back here, or all at once with Turn all off.", names.join("\n")).into();
+        let desc: SharedString = format!("{}\n\nEach one can be switched back here, or all at once with Undo everything.", names.join("\n")).into();
         let entity = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |a, _, _| {
             let entity = entity.clone();
-            a.title("Turn off ads, tracking and AI?").description(desc.clone()).ok_text("Debloat").show_cancel(true).on_ok(move |_, _, cx| {
+            a.title("Turn off ads, tracking and AI?").description(desc.clone()).ok_text("Turn them off").show_cancel(true).on_ok(move |_, _, cx| {
                 let _ = entity.update(cx, |this, cx| {
                     let picks: Vec<&Tweak> = this.tweaks.list.iter().filter(|(t, on)| !*on && is_debloat(t)).map(|(t, _)| t).collect();
                     let errors: Vec<String> = picks.iter().filter_map(|t| t.set(true).err().map(|e| format!("{}: {e:#}", t.name))).collect();
@@ -157,7 +157,7 @@ impl CharonApp {
         let entity = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |a, _, _| {
             let entity = entity.clone();
-            a.title("Turn all tweaks off?").description("Every tweak that's on goes back to Windows' normal setting. Game Mode stays on, as Windows has it.").ok_text("Turn all off").show_cancel(true).on_ok(move |_, _, cx| {
+            a.title("Undo everything here?").description("Every switch that's on goes back to Windows' normal setting. Game Mode stays on, as Windows has it.").ok_text("Undo everything").show_cancel(true).on_ok(move |_, _, cx| {
                 let _ = entity.update(cx, |this, cx| {
                     let errors: Vec<String> = this.tweaks.list.iter().filter(|(t, on)| *on && !t.on_by_default()).filter_map(|(t, _)| t.set(false).err().map(|e| format!("{}: {e:#}", t.name))).collect();
                     this.tweaks.restart_hint |= this.tweaks.list.iter().any(|(t, on)| *on && t.needs_explorer_restart);

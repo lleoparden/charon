@@ -35,8 +35,11 @@ fn owner(e: &Entry) -> String {
     let exe = target(e);
     let p = exe.as_path();
     let parent = p.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    if parent.starts_with("Program Files") {
+        return String::new();
+    }
     // Versioned folders (OneDrive\26.218...) say less than the one above them.
-    if parent.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+    if parent == "WinUI3Apps" || parent.chars().next().is_some_and(|c| c.is_ascii_digit()) {
         return p.parent().and_then(|d| d.parent()).and_then(|d| d.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or(parent);
     }
     parent
@@ -76,6 +79,8 @@ impl CharonApp {
             .into_iter()
             .enumerate()
             .map(|(i, (name, who, group))| {
+                // An extension's own name is often a code word ("EPP"); the program it belongs to says more.
+                let (name, who) = if matches!(group[0].kind, Kind::Handler { .. }) && !who.is_empty() { (who, name) } else { (name, who) };
                 let enabled = group.iter().all(|e| e.enabled);
                 let places = group.iter().map(|e| e.place).collect::<Vec<_>>().join(", ");
                 let ext = matches!(group[0].kind, Kind::Handler { .. });
@@ -91,7 +96,7 @@ impl CharonApp {
                             .flex_1()
                             .min_w_0()
                             .child(div().text_size(ui::SM).font_weight(FontWeight::MEDIUM).truncate().child(name))
-                            .child(div().text_size(ui::XS).text_color(theme.muted_foreground).truncate().child(format!("{}{}  ·  {places}", if who.is_empty() { String::new() } else { format!("{who}  ·  ") }, if ext { "extension" } else { "menu item" }))),
+                            .child(div().text_size(ui::XS).text_color(theme.muted_foreground).truncate().child(if who.is_empty() { format!("Shows on: {places}") } else { format!("{who}  ·  shows on: {places}") })),
                     )
                     .child(div().text_size(ui::XS).text_color(theme.muted_foreground).child(if enabled { "Shown" } else { "Hidden" }))
                     .child(Switch::new(SharedString::from(format!("ctx-{i}"))).checked(enabled).on_change(cx.listener(move |this, v: &bool, _, cx| this.toggle_ctx(group.clone(), *v, cx))));
@@ -107,7 +112,7 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(format!("{on} of {total} shown. Hiding one doesn't uninstall anything; switch it back on any time.")))
+                    .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(format!("{on} of {total} shown")))
                     .child(Button::new("ctx-refresh").small().ghost().icon(Icon::new(IconName::RefreshCw)).tooltip("Look again").on_click(cx.listener(|this, _, _, cx| {
                         this.load_ctxmenu();
                         cx.notify();
@@ -118,8 +123,8 @@ impl CharonApp {
                     h_flex()
                         .gap_3()
                         .items_center()
-                        .child(div().text_size(ui::SM).child("Extensions change after Explorer restarts."))
-                        .child(Button::new("ctx-restart").small().outline().label("Restart Explorer").disabled(test_root().is_some()).on_click(cx.listener(|this, _, window, cx| this.confirm_restart_explorer(window, cx)))),
+                        .child(div().text_size(ui::SM).child("Some changes show after the taskbar restarts."))
+                        .child(Button::new("ctx-restart").small().outline().label("Restart taskbar").disabled(test_root().is_some()).on_click(cx.listener(|this, _, window, cx| this.confirm_restart_explorer(window, cx)))),
                 )
             })
             .children(self.ctxmenu.error.clone().map(|e| div().text_size(ui::SM).text_color(theme.danger).child(e)))

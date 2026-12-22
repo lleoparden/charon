@@ -69,11 +69,11 @@ impl CharonApp {
         let state = self.updates.list.lock().unwrap().clone();
         let ignored = load_ignored();
         let body: AnyElement = match state {
-            None => v_flex().gap_2().child(Progress::new("upd-check").loading(true)).child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Asking winget which apps have updates…")).into_any_element(),
+            None => v_flex().gap_2().child(Progress::new("upd-check").loading(true)).child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Checking your apps for newer versions. This can take a minute…")).into_any_element(),
             Some(Err(e)) => div().text_size(ui::SM).text_color(theme.danger).child(e).into_any_element(),
             Some(Ok(list)) if list.iter().all(|u| ignored.contains(&u.id)) => v_flex()
                 .gap_2()
-                .child(empty_state(IconName::CircleCheck, if list.is_empty() { "Everything is up to date" } else { "Everything else is up to date" }, "winget found no newer versions of your apps.", None, cx))
+                .child(empty_state(IconName::CircleCheck, if list.is_empty() { "Everything is up to date" } else { "Everything else is up to date" }, "No newer versions of your apps were found.", None, cx))
                 .when(!ignored.is_empty(), |d| d.child(h_flex().child(reset_button(cx))))
                 .into_any_element(),
             Some(Ok(list)) => {
@@ -86,7 +86,7 @@ impl CharonApp {
                         let (one, id, name) = (u.clone(), u.id.clone(), u.name.clone());
                         let actions = h_flex()
                             .gap_2()
-                            .child(Button::new(SharedString::from(format!("ign-{}", u.id))).small().ghost().label("Ignore").tooltip("Stop showing updates for this app").on_click(cx.listener(move |_, _, window, cx| {
+                            .child(Button::new(SharedString::from(format!("ign-{}", u.id))).small().ghost().label("Skip").tooltip("Stop showing updates for this app").on_click(cx.listener(move |_, _, window, cx| {
                                 let mut ids = load_ignored();
                                 ids.insert(id.clone());
                                 save_ignored(&ids);
@@ -115,7 +115,7 @@ impl CharonApp {
                                     .disabled(busy || testing)
                                     .on_click(cx.listener(move |this, _, window, cx| this.confirm_updates(vec![one.clone()], window, cx))),
                             );
-                        self.row(IconName::Package, u.name.clone(), format!("{}  ·  {}", u.id, u.source), format!("{}  →  {}", u.current, u.available), actions, cx)
+                        self.row(IconName::Package, u.name.clone(), format!("You have {}", u.current), format!("New: {}", u.available), actions, cx)
                     })
                     .collect();
                 v_flex()
@@ -129,7 +129,7 @@ impl CharonApp {
                             .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(format!(
                                 "{} apps have updates{}",
                                 list.len(),
-                                if hidden > 0 { format!(" · {hidden} ignored") } else { String::new() }
+                                if hidden > 0 { format!(" · {hidden} skipped") } else { String::new() }
                             )))
                             .when(hidden > 0, |d| d.child(reset_button(cx)))
                             .child(
@@ -171,7 +171,7 @@ fn save_ignored(ids: &std::collections::BTreeSet<String>) {
 }
 
 fn reset_button(cx: &mut Context<CharonApp>) -> Button {
-    Button::new("upd-unignore").small().ghost().label("Show ignored again").on_click(cx.listener(|_, _, _, cx| {
+    Button::new("upd-unignore").small().ghost().label("Show skipped apps").on_click(cx.listener(|_, _, _, cx| {
         save_ignored(&Default::default());
         cx.notify();
     }))

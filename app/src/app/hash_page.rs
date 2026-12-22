@@ -15,7 +15,7 @@ pub(super) struct Hasher {
 
 impl Hasher {
     pub(super) fn new(window: &mut Window, cx: &mut Context<CharonApp>) -> Self {
-        let expected = cx.new(|cx| InputState::new(window, cx).placeholder("Paste the checksum the download page gives"));
+        let expected = cx.new(|cx| InputState::new(window, cx).placeholder("Paste the code from the download page"));
         let sub = cx.subscribe_in(&expected, window, |this: &mut CharonApp, state, event, _, cx| {
             if matches!(event, InputEvent::Change) {
                 this.hasher.wanted = state.read(cx).value().to_string();
@@ -56,7 +56,7 @@ impl CharonApp {
         let theme = cx.theme().clone();
         let pick = Button::new("hash-pick").primary().icon(Icon::new(IconName::FolderOpen)).label(if self.hasher.file.is_some() { "Another file…" } else { "Pick a file…" }).on_click(cx.listener(|this, _, _, cx| this.pick_hash_file(cx)));
         let Some(file) = self.hasher.file.clone() else {
-            return v_flex().gap_3().child(h_flex().child(pick)).child(empty_state(IconName::FingerprintPattern, "Check that a download is genuine", "Pick a file to see its MD5, SHA-1, SHA-256 and SHA-512, then paste the checksum from the download page to compare. You can also right-click a file in Explorer.", None, cx)).into_any_element();
+            return v_flex().gap_3().child(h_flex().child(pick)).child(empty_state(IconName::FingerprintPattern, "Check that a download is genuine", "1. Pick the file you downloaded.  2. Copy the long code its download page shows, often called SHA-256 or checksum.  3. Paste it here, and Charon tells you if they match.", None, cx)).into_any_element();
         };
         let size = std::fs::metadata(&file).map(|m| fmt_size(m.len())).unwrap_or_default();
         let result = self.hasher.result.lock().unwrap().clone();
@@ -95,14 +95,15 @@ impl CharonApp {
                 .collect(),
         };
         let verdict = (!wanted.is_empty() && result.is_some()).then(|| match hit {
-            Some(a) => div().text_size(ui::SM).text_color(theme.success).child(format!("It matches the {} checksum: this is the file the publisher released.", a.replace("SHA", "SHA-"))),
-            None => div().text_size(ui::SM).text_color(theme.danger).child("No match. The file may be damaged or different from the one published; don't run it."),
+            Some(a) => div().text_size(ui::SM).text_color(theme.success).child(format!("It matches ({}). This is the real file, undamaged.", a.replace("SHA", "SHA-"))),
+            None => div().text_size(ui::SM).text_color(theme.danger).child("It doesn't match. The file is damaged or isn't the real one, so don't open it."),
         });
         v_flex()
             .gap_3()
             .child(h_flex().gap_3().items_center().child(pick).child(v_flex().min_w_0().child(div().text_size(ui::SM).font_weight(FontWeight::MEDIUM).truncate().child(file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())).child(div().text_size(ui::XS).text_color(theme.muted_foreground).truncate().child(format!("{size}  ·  {}", file.display())))))
             .child(div().max_w(px(640.)).child(Input::new(&self.hasher.expected).prefix(Icon::new(IconName::ShieldCheck).small()).cleanable(true)))
             .children(verdict)
+            .child(ui::section_title("This file's codes", cx))
             .child(v_flex().children(ui::list_panel(rows, cx)))
             .into_any_element()
     }

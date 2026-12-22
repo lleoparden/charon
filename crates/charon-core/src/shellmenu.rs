@@ -10,7 +10,7 @@ pub const CLASSES: &str = r"Software\Classes";
 
 /// (class, key name, menu text, flag).
 const ENTRIES: [(&str, &str, &str, &str); 2] = [
-    ("*", "CharonHash", "Check hash with Charon", "--hash"),
+    ("*", "CharonHash", "Check this download with Charon", "--hash"),
     ("Directory", "CharonMove", "Move to another drive with Charon", "--move"),
 ];
 

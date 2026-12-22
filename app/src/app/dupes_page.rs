@@ -113,7 +113,7 @@ impl CharonApp {
     pub(super) fn dupes_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let running = self.dupes.running.is_some();
-        let mut top = h_flex().gap_2().items_center().flex_wrap().child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Search"));
+        let mut top = h_flex().gap_2().items_center().flex_wrap().child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Look in"));
         let mut places: Vec<(String, PathBuf)> = Vec::new();
         if let Some(t) = test_root() {
             places.push(("Test folder".into(), t.parent().unwrap_or(&t).to_path_buf()));
@@ -134,15 +134,16 @@ impl CharonApp {
         }
         top = top.child(Button::new("dup-folder").small().ghost().icon(Icon::new(IconName::FolderOpen)).label("Folder…").disabled(running).on_click(cx.listener(|this, _, _, cx| this.pick_dupes_folder(cx))));
         let current = self.dupes.min_mb.max(1);
-        top = top.child(div().ml_3().text_size(ui::SM).text_color(theme.muted_foreground).child("Files over"));
+        let mut sizes = h_flex().gap_2().items_center().child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Only files bigger than"));
         for mb in [1u64, 10, 100] {
             let b = Button::new(SharedString::from(format!("dup-min-{mb}"))).small().label(format!("{mb} MB")).disabled(running);
             let b = if current == mb { b.outline().selected(true) } else { b.ghost() };
-            top = top.child(b.on_click(cx.listener(move |this, _, _, cx| {
+            sizes = sizes.child(b.on_click(cx.listener(move |this, _, _, cx| {
                 this.dupes.min_mb = mb;
                 cx.notify();
             })));
         }
+        let top = v_flex().gap_2().child(top).child(sizes);
 
         let body: AnyElement = if let Some(run) = &self.dupes.running {
             let (listed, done, total) = (run.progress.listed.load(Ordering::Relaxed), run.progress.compared.load(Ordering::Relaxed), run.progress.to_compare.load(Ordering::Relaxed));
@@ -200,15 +201,15 @@ impl CharonApp {
                             h_flex()
                                 .gap_3()
                                 .items_center()
-                                .child(div().flex_1().text_size(ui::SM).font_weight(FontWeight::MEDIUM).child(format!("{} copies · {} each · {} extra", g.files.len(), fmt_size(g.size), fmt_size(g.wasted()))))
-                                .child(Button::new(SharedString::from(format!("dup-keep-{gi}"))).small().ghost().label("Keep the first").on_click(cx.listener(move |this, _, _, cx| {
+                                .child(div().flex_1().text_size(ui::SM).font_weight(FontWeight::MEDIUM).child(format!("{} copies, {} each: {} wasted", g.files.len(), fmt_size(g.size), fmt_size(g.wasted()))))
+                                .child(Button::new(SharedString::from(format!("dup-keep-{gi}"))).small().ghost().label("Keep the first one").on_click(cx.listener(move |this, _, _, cx| {
                                     let on = &mut this.dupes.groups[gi].1;
                                     for (i, o) in on.iter_mut().enumerate() {
                                         *o = i > 0;
                                     }
                                     cx.notify();
                                 })))
-                                .child(Button::new(SharedString::from(format!("dup-new-{gi}"))).small().ghost().label("Keep newest").on_click(cx.listener(move |this, _, _, cx| {
+                                .child(Button::new(SharedString::from(format!("dup-new-{gi}"))).small().ghost().label("Keep the newest").on_click(cx.listener(move |this, _, _, cx| {
                                     let (g, on) = &mut this.dupes.groups[gi];
                                     let modified = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
                                     let newest = (0..g.files.len()).max_by_key(|&i| modified(&g.files[i])).unwrap_or(0);
@@ -239,7 +240,7 @@ impl CharonApp {
                         Button::new("dup-recycle")
                             .primary()
                             .icon(Icon::new(IconName::Trash))
-                            .label(format!("Move {} to Recycle Bin ({})", chosen.len(), fmt_size(chosen_bytes)))
+                            .label(if chosen.is_empty() { "Tick the copies you don't need".to_string() } else { format!("Move {} to Recycle Bin ({})", chosen.len(), fmt_size(chosen_bytes)) })
                             .disabled(chosen.is_empty() || self.busy())
                             .on_click(cx.listener(|this, _, window, cx| this.confirm_recycle_dupes(window, cx))),
                     ),

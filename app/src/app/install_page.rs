@@ -20,7 +20,7 @@ pub(super) struct Installer {
 
 impl Installer {
     pub(super) fn new(window: &mut Window, cx: &mut Context<CharonApp>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search all winget apps, then press Enter"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search for any app, then press Enter"));
         let sub = cx.subscribe_in(&search, window, |this: &mut CharonApp, state, event, _, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 let q = state.read(cx).value().to_string();
@@ -85,7 +85,7 @@ impl CharonApp {
             if let Ok(Ok(Some(p))) = target.await {
                 let _ = this.update(cx, |this, cx| {
                     this.start_job("Saving your app list".into(), "Couldn't save the list", cx, move |report, _| {
-                        report(-1., "Asking winget which apps are installed…".into(), true);
+                        report(-1., "Checking which apps are installed…".into(), true);
                         let n = install::save_list(&p)?;
                         Ok(Done { title: "App list saved".into(), body: format!("{n} apps saved to {}.\n\nOn the new PC, open Install apps and press Install from a list.", p.display()) })
                     });
@@ -102,7 +102,7 @@ impl CharonApp {
                 if let Some(p) = p.into_iter().next() {
                     let _ = this.update_in(cx, |app, window, cx| match install::read_list(&p) {
                         Ok(ids) if !ids.is_empty() => app.confirm_install_list(ids, window, cx),
-                        Ok(_) => alert(window, cx, "No apps in that list", "It has no apps winget can install."),
+                        Ok(_) => alert(window, cx, "No apps in that list", "None of its apps can be installed automatically."),
                         Err(e) => alert(window, cx, "Can't use that file", format!("{e:#}")),
                     });
                 }
@@ -149,7 +149,7 @@ impl CharonApp {
         let ids: Vec<&'static str> = self.installer.picked.iter().copied().collect();
         let names = ids.iter().filter_map(|id| APPS.iter().find(|a| a.0 == *id)).map(|a| a.1).collect::<Vec<_>>().join(", ");
         let title: SharedString = format!("Install {} apps?", ids.len()).into();
-        let desc: SharedString = format!("{names}\n\nwinget downloads each one from its maker and installs it quietly, one after another. By continuing you accept each app's license terms.").into();
+        let desc: SharedString = format!("{names}\n\nEach one is downloaded from its maker and installed for you, one after another. By continuing you accept each app's license terms.").into();
         let entity = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |a, _, _| {
             let (entity, ids) = (entity.clone(), ids.clone());
@@ -196,7 +196,7 @@ impl CharonApp {
         };
         let checking = self.installer.installed.lock().unwrap().is_none();
 
-        let templates = h_flex().gap_2().flex_wrap().children(TEMPLATES.iter().enumerate().map(|(i, (name, about, ids))| {
+        let templates = h_flex().gap_2().items_center().flex_wrap().child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Ready-made sets:")).children(TEMPLATES.iter().enumerate().map(|(i, (name, about, ids))| {
             let missing: Vec<&'static str> = ids.iter().copied().filter(|id| !installed.contains(id)).collect();
             let all_picked = !missing.is_empty() && missing.iter().all(|id| self.installer.picked.contains(id));
             Button::new(SharedString::from(format!("tpl-{i}")))
@@ -243,17 +243,17 @@ impl CharonApp {
 
         let found = self.installer.found.lock().unwrap().clone();
         let results: Option<AnyElement> = found.map(|f| match f {
-            None => v_flex().gap_2().child(Progress::new("search-wait").loading(true)).child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Searching winget…")).into_any_element(),
+            None => v_flex().gap_2().child(Progress::new("search-wait").loading(true)).child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Searching…")).into_any_element(),
             Some(Err(e)) => div().text_size(ui::SM).text_color(theme.danger).child(e).into_any_element(),
-            Some(Ok(list)) if list.is_empty() => empty_state(IconName::Search, "No apps found", "winget has nothing by that name. Try a shorter or different name.", None, cx),
-            Some(Ok(list)) => ui::panel(format!("{} FOUND", list.len()), cx)
+            Some(Ok(list)) if list.is_empty() => empty_state(IconName::Search, "No apps found", "Nothing by that name. Try a shorter or different name.", None, cx),
+            Some(Ok(list)) => ui::panel(format!("{} found", list.len()), cx)
                 .children(list.into_iter().take(30).enumerate().map(|(i, f)| {
                     let one = f.clone();
                     h_flex()
                         .gap_3()
                         .items_center()
                         .py_1()
-                        .child(v_flex().flex_1().min_w_0().child(div().text_size(ui::SM).truncate().child(f.name.clone())).child(div().text_size(ui::XS).text_color(theme.muted_foreground).child(format!("{}  ·  {}", f.id, f.version))))
+                        .child(v_flex().flex_1().min_w_0().child(div().text_size(ui::SM).truncate().child(f.name.clone())).child(div().text_size(ui::XS).text_color(theme.muted_foreground).child(format!("Version {}", f.version))))
                         .child(Button::new(SharedString::from(format!("found-{i}"))).small().outline().label("Install").disabled(busy || testing).on_click(cx.listener(move |this, _, window, cx| this.confirm_install_found(one.clone(), window, cx))))
                 }))
                 .into_any_element(),
@@ -264,20 +264,20 @@ impl CharonApp {
             .flex_1()
             .min_h_0()
             .gap_3()
-            .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Start with a set, or tick apps one by one. Each comes straight from its maker through winget."))
             .child(ui::search_box(&self.installer.search))
             .child(templates)
             .child(
                 h_flex()
                     .gap_3()
                     .items_center()
+                    .flex_wrap()
                     .child(Button::new("install-go").small().primary().icon(Icon::new(IconName::Download)).label(if n == 0 { "Install".to_string() } else { format!("Install {n} apps") }).disabled(n == 0 || busy || testing).on_click(cx.listener(|this, _, window, cx| this.confirm_install(window, cx))))
                     .when(n > 0, |d| d.child(Button::new("install-clear").small().ghost().label("Clear").on_click(cx.listener(|this, _, _, cx| {
                         this.installer.picked.clear();
                         cx.notify();
                     }))))
-                    .child(Button::new("list-save").small().ghost().icon(Icon::new(IconName::Save)).label("Save my app list").tooltip("Save every installed app to a file, for a new PC").disabled(busy).on_click(cx.listener(|this, _, _, cx| this.save_app_list(cx))))
-                    .child(Button::new("list-load").small().ghost().icon(Icon::new(IconName::FolderOpen)).label("Install from a list").disabled(busy || testing).on_click(cx.listener(|this, _, window, cx| this.pick_app_list(window, cx))))
+                    .child(Button::new("list-save").small().ghost().icon(Icon::new(IconName::Save)).label("Save my apps to a file").tooltip("Save every installed app to a file, for a new PC").disabled(busy).on_click(cx.listener(|this, _, _, cx| this.save_app_list(cx))))
+                    .child(Button::new("list-load").small().ghost().icon(Icon::new(IconName::FolderOpen)).label("Install from a file").disabled(busy || testing).on_click(cx.listener(|this, _, window, cx| this.pick_app_list(window, cx))))
                     .when(checking, |d| d.child(div().text_size(ui::XS).text_color(theme.muted_foreground).child("Checking what's already installed…")))
                     .when(testing, |d| d.child(div().text_size(ui::XS).text_color(theme.muted_foreground).child("Installing is off in test mode."))),
             )

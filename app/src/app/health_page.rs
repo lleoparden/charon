@@ -17,6 +17,8 @@ struct Slow {
 }
 
 pub(super) struct Health {
+    /// Show every number the disks report.
+    details: bool,
     monitor: Monitor,
     latest: Snapshot,
     cpu: VecDeque<f32>,
@@ -31,7 +33,7 @@ pub(super) struct Health {
 
 impl Default for Health {
     fn default() -> Self {
-        Self { monitor: Monitor::new(), latest: Snapshot::default(), cpu: VecDeque::new(), mem: VecDeque::new(), last: None, slow: Default::default(), started: false, by_cpu: false }
+        Self { details: false, monitor: Monitor::new(), latest: Snapshot::default(), cpu: VecDeque::new(), mem: VecDeque::new(), last: None, slow: Default::default(), started: false, by_cpu: false }
     }
 }
 
@@ -90,10 +92,10 @@ impl CharonApp {
             Severity::Warning => (IconName::TriangleAlert, theme.warning),
         };
         let target = match f.action {
-            "cleanup" => Some((Page::Cleanup, "Open Cleanup")),
+            "cleanup" => Some((Page::Cleanup, "Clean up junk")),
             "programs" => Some((Page::Programs, "Move programs")),
-            "analyzer" => Some((Page::Analyzer, "Open Disk Analyzer")),
-            "startup" => Some((Page::Startup, "Open Startup")),
+            "analyzer" => Some((Page::Analyzer, "See what's taking space")),
+            "startup" => Some((Page::Startup, "Choose startup apps")),
             _ => None,
         };
         h_flex()
@@ -127,21 +129,21 @@ impl CharonApp {
             .min_w_0()
             .flex_1()
             .child(big(format!("{:.0}%", s.cpu_usage)))
-            .child(small(format!("{} · {} cores, {} threads", s.cpu_name, s.cores, s.threads)))
+            .child(small(s.cpu_name.clone()))
             .child(Self::sparkline(&self.health.cpu, theme.primary, theme.secondary));
         let mem = self
             .card("Memory", cx)
             .min_w_0()
             .flex_1()
             .child(big(format!("{:.0}%", mem_pct)))
-            .child(small(format!("{} of {} in use · page file {} of {}", fmt_size(s.mem_used), fmt_size(s.mem_total), fmt_size(s.swap_used), fmt_size(s.swap_total))))
+            .child(small(format!("{} of {} in use", fmt_size(s.mem_used), fmt_size(s.mem_total))))
             .child(Self::sparkline(&self.health.mem, theme.info, theme.secondary));
         let sys = self
-            .card("System", cx)
+            .card("Turned on for", cx)
             .min_w_0()
             .flex_1()
             .child(big(uptime(s.uptime_secs)))
-            .child(small(format!("up since the last restart · {} · {}", s.os, s.host)));
+            .child(small(s.os.clone()));
 
         let drives = self.drives.clone();
         let mut findings = health::findings(&s, &drives, &disks, battery.as_ref());
@@ -149,7 +151,7 @@ impl CharonApp {
             findings.retain(|f| f.severity != Severity::Good);
             findings.extend(extra);
         }
-        let mut check = self.card("Health check", cx);
+        let mut check = self.card("What needs attention", cx);
         for (i, f) in findings.iter().enumerate() {
             check = check.child(self.finding_row(f, i, cx));
         }
@@ -214,10 +216,17 @@ impl CharonApp {
                             .min_w_0()
                             .child(div().text_size(ui::SM).truncate().child(d.name.clone()))
                             .child(small([format!("{} {}", d.media, d.bus).trim().to_string(), fmt_size(d.size)].into_iter().chain(extra.clone()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ")))
-                            .when(!more.is_empty(), |c| c.child(small(more.join(" · ")))),
+                            .when(self.health.details && !more.is_empty(), |c| c.child(div().text_size(ui::XS).text_color(theme.muted_foreground).child(more.join(" · ")))),
                     )
                     .child(div().text_size(ui::SM).text_color(color).child(d.health.clone())),
             );
+        }
+        if !disks.is_empty() {
+            let label = if self.health.details { "Hide details" } else { "Show details" };
+            disk_card = disk_card.child(h_flex().child(Button::new("disk-details").small().ghost().label(label).on_click(cx.listener(|this, _, _, cx| {
+                this.health.details = !this.health.details;
+                cx.notify();
+            }))));
         }
         for dr in &drives {
             let used = dr.total.saturating_sub(dr.free);
@@ -258,25 +267,25 @@ impl CharonApp {
                 cx.notify();
             }))
         };
-        let mut top = self.card(if by_cpu { "Programs using the most CPU" } else { "Programs using the most memory" }, cx)
-            .child(h_flex().gap_1().child(toggle("top-mem", "Memory", false, cx)).child(toggle("top-cpu", "CPU", true, cx)));
+        let mut top = self.card(if by_cpu { "Programs using the most processor" } else { "Programs using the most memory" }, cx)
+            .child(h_flex().gap_1().child(toggle("top-mem", "Memory", false, cx)).child(toggle("top-cpu", "Processor", true, cx)));
         for (i, g) in ranked.iter().enumerate() {
             let group = g.clone();
             top = top.child(
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(div().flex_1().min_w_0().truncate().text_size(ui::SM).child(if g.pids.len() > 1 { format!("{} ({} processes)", g.name, g.pids.len()) } else { g.name.clone() }))
-                    .child(div().w(px(70.)).text_size(ui::XS).text_right().text_color(theme.muted_foreground).child(format!("{:.1}% CPU", g.cpu)))
+                    .child(div().flex_1().min_w_0().truncate().text_size(ui::SM).child(if g.pids.len() > 1 { g.name.trim_end_matches(".exe").to_string() } else { g.name.trim_end_matches(".exe").to_string() }))
+                    .child(div().w(px(70.)).text_size(ui::XS).text_right().text_color(theme.muted_foreground).child(format!("{:.1}%", g.cpu)))
                     .child(div().w(px(80.)).text_size(ui::SM).text_right().child(fmt_size(g.memory)))
                     .child(div().w(px(84.)).flex().justify_end().when(!g.protected && test_root().is_none(), |d| {
-                        d.child(Button::new(SharedString::from(format!("end-{i}-{}", g.name))).small().ghost().label("End task").on_click(cx.listener(move |this, _, window, cx| this.confirm_end(group.clone(), window, cx))))
+                        d.child(Button::new(SharedString::from(format!("end-{i}-{}", g.name))).small().ghost().label("Close").on_click(cx.listener(move |this, _, window, cx| this.confirm_end(group.clone(), window, cx))))
                     })),
             );
         }
 
         let specs = health::specs_text(&s, &disks, &gpus, &drives);
-        let mut repair = self.card("Repair Windows", cx);
+        let mut repair = self.card("Fix problems with Windows", cx);
         for t in charon_core::repair::tools() {
             let locked = (t.admin && !self.admin) || test_root().is_some();
             let tool = t.clone();
@@ -298,8 +307,8 @@ impl CharonApp {
                 v_flex()
                     .gap_3()
                     .pb_4()
-                    .child(h_flex().gap_3().items_stretch().child(cpu).child(mem).child(sys))
                     .child(check)
+                    .child(h_flex().gap_3().items_stretch().child(cpu).child(mem).child(sys))
                     .child(top)
                     .child(disk_card)
                     .child(h_flex().gap_3().child(gfx).children(power))
@@ -313,12 +322,12 @@ impl CharonApp {
     }
 
     fn confirm_end(&mut self, g: health::ProcGroup, window: &mut Window, cx: &mut Context<Self>) {
-        let title: SharedString = format!("End {}?", g.name).into();
+        let title: SharedString = format!("Close {}?", g.name).into();
         let desc: SharedString = "The program closes right away. Anything you haven't saved in it is lost.".into();
         let entity = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |a, _, _| {
             let (entity, g) = (entity.clone(), g.clone());
-            a.title(title.clone()).description(desc.clone()).ok_text("End task").show_cancel(true).on_ok(move |_, _, cx| {
+            a.title(title.clone()).description(desc.clone()).ok_text("Close it").show_cancel(true).on_ok(move |_, _, cx| {
                 let g = g.clone();
                 let _ = entity.update(cx, |this, cx| {
                     this.health.monitor.end(&g);

@@ -9,7 +9,7 @@ use charon_core::{busy, epic, scan};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::sidebar::{Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem};
+use gpui_kit::component::sidebar::{Sidebar, SidebarFooter, SidebarGroup, SidebarMenu, SidebarMenuItem};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub mod ui;
+mod home_page;
 mod analyzer_page;
 mod uninstall_page;
 mod cleanup_page;
@@ -35,6 +36,7 @@ mod ctxmenu_page;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
+    Home,
     Programs,
     Games,
     Moved,
@@ -138,6 +140,10 @@ struct Shared {
     dirty: bool,
 }
 
+/// Pages that share one menu entry, as tabs.
+const MOVE_TABS: &[Page] = &[Page::Programs, Page::Games, Page::Moved];
+const WINDOWS_TABS: &[Page] = &[Page::Tweaks, Page::CtxMenu];
+
 pub struct CharonApp {
     page: Page,
     programs: Vec<Item>,
@@ -147,6 +153,8 @@ pub struct CharonApp {
     target: Option<char>,
     /// Programs and Epic Games show only what is on this drive (None: all).
     from: Option<char>,
+    /// Also list programs too small to be worth moving.
+    show_small: bool,
     admin: bool,
     epic_running: bool,
     shared: Arc<Mutex<Shared>>,
@@ -300,6 +308,7 @@ impl CharonApp {
             drives: Vec::new(),
             target: None,
             from: None,
+            show_small: false,
             admin: false,
             epic_running: false,
             shared,
@@ -481,7 +490,7 @@ impl CharonApp {
             desc.push_str("\n\nThis is a removable drive: while it's unplugged, this program won't start.");
         }
         if scan::needs_caution(&item.name) {
-            desc.push_str("\n\nThis folder may hold drivers or background services. If something stops working after the move, move it back from the Moved page.");
+            desc.push_str("\n\nThis folder may hold drivers or background services. If something stops working after the move, move it back under Move programs, Already moved.");
         }
         let desc: SharedString = desc.into();
         let title: SharedString = format!("Move {} to {target}:?", item.name).into();
@@ -642,7 +651,7 @@ impl CharonApp {
         if !k.modifiers.control || k.modifiers.alt || k.modifiers.shift {
             return;
         }
-        const ORDER: [Page; 9] = [Page::Programs, Page::Games, Page::Moved, Page::Analyzer, Page::Dupes, Page::Cleanup, Page::Uninstaller, Page::Startup, Page::Updates];
+        const ORDER: [Page; 9] = [Page::Home, Page::Programs, Page::Cleanup, Page::Analyzer, Page::Dupes, Page::Uninstaller, Page::Updates, Page::Install, Page::Startup];
         match k.key.as_str() {
             "f" => {
                 let input = match self.page {
@@ -680,8 +689,9 @@ impl CharonApp {
 
     // ---------- rendering ----------
 
-    fn nav_item(&self, label: &'static str, icon: IconName, page: Page, cx: &mut Context<Self>) -> SidebarMenuItem {
-        let on = self.page == page;
+    /// A menu entry; `pages` are its tabs, and the first one opens.
+    fn nav_item(&self, label: &'static str, icon: IconName, pages: &[Page], cx: &mut Context<Self>) -> SidebarMenuItem {
+        let (on, page) = (pages.contains(&self.page), pages[0]);
         let icon = Icon::new(icon).small().when(on, |i| i.text_color(cx.theme().link));
         SidebarMenuItem::new(label).id(label).icon(icon).active(on).on_click(cx.listener(move |this, _, _, cx| {
             this.page = page;
@@ -696,7 +706,7 @@ impl CharonApp {
         Sidebar::new("nav")
             .w(px(224.))
             .header(
-                SidebarHeader::new().child(
+                div().w_full().p_2().child(v_flex().w_full().gap_3().child(
                     h_flex()
                         .w_full()
                         .gap_2()
@@ -727,30 +737,46 @@ impl CharonApp {
                                     cx.notify();
                                 }))
                         }),
-                ),
+                ).child({
+                    let on = self.page == Page::Home;
+                    h_flex()
+                        .id("nav-home")
+                        .mx(px(-8.))
+                        .h(px(30.))
+                        .px_2()
+                        .gap_2()
+                        .items_center()
+                        .rounded(theme.radius)
+                        .text_size(ui::SM)
+                        .cursor_pointer()
+                        .when(on, |d| d.bg(theme.sidebar_accent).font_weight(FontWeight::MEDIUM))
+                        .hover(|d| d.bg(theme.sidebar_accent))
+                        .child(Icon::new(IconName::House).small().when(on, |i| i.text_color(theme.link)))
+                        .child("Home")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.page = Page::Home;
+                            this.refresh();
+                            cx.notify();
+                        }))
+                })),
             )
-            .child(
-                SidebarGroup::new("Storage").child(SidebarMenu::new().gap(px(2.)).children([
-                    self.nav_item("Programs", IconName::Package, Page::Programs, cx),
-                    self.nav_item("Epic Games", IconName::Gamepad2, Page::Games, cx),
-                    self.nav_item("Moved", IconName::ArrowLeftRight, Page::Moved, cx),
-                    self.nav_item("Disk Analyzer", IconName::ChartPie, Page::Analyzer, cx),
-                    self.nav_item("Duplicates", IconName::Copy, Page::Dupes, cx),
-                    self.nav_item("File hash", IconName::FingerprintPattern, Page::Hash, cx),
-                    self.nav_item("Cleanup", IconName::Sparkles, Page::Cleanup, cx),
-                ])),
-            )
-            .child(SidebarGroup::new("Apps").child(SidebarMenu::new().gap(px(2.)).children([
-                self.nav_item("Uninstaller", IconName::PackageX, Page::Uninstaller, cx),
-                self.nav_item("Startup", IconName::Rocket, Page::Startup, cx),
-                self.nav_item("Updates", IconName::CircleArrowUp, Page::Updates, cx),
-                self.nav_item("Install apps", IconName::Download, Page::Install, cx),
+            .child(SidebarGroup::new("Make room").child(SidebarMenu::new().gap(px(2.)).children([
+                self.nav_item("Move programs", IconName::ArrowLeftRight, MOVE_TABS, cx),
+                self.nav_item("Clean up junk", IconName::Sparkles, &[Page::Cleanup], cx),
+                self.nav_item("What's taking space", IconName::ChartPie, &[Page::Analyzer], cx),
+                self.nav_item("Duplicate files", IconName::Copy, &[Page::Dupes], cx),
             ])))
-            .child(SidebarGroup::new("System").child(SidebarMenu::new().gap(px(2.)).children([
-                self.nav_item("PC Health", IconName::Activity, Page::Health, cx),
-                self.nav_item("Tweaks", IconName::SlidersHorizontal, Page::Tweaks, cx),
-                self.nav_item("Right-click menu", IconName::SquareMousePointer, Page::CtxMenu, cx),
-                self.nav_item("Settings", IconName::Settings, Page::About, cx),
+            .child(SidebarGroup::new("Apps").child(SidebarMenu::new().gap(px(2.)).children([
+                self.nav_item("Uninstall", IconName::PackageX, &[Page::Uninstaller], cx),
+                self.nav_item("Update", IconName::CircleArrowUp, &[Page::Updates], cx),
+                self.nav_item("Install", IconName::Download, &[Page::Install], cx),
+                self.nav_item("Startup apps", IconName::Rocket, &[Page::Startup], cx),
+            ])))
+            .child(SidebarGroup::new("This PC").child(SidebarMenu::new().gap(px(2.)).children([
+                self.nav_item("PC checkup", IconName::Activity, &[Page::Health], cx),
+                self.nav_item("Windows options", IconName::SlidersHorizontal, WINDOWS_TABS, cx),
+                self.nav_item("Check a download", IconName::ShieldCheck, &[Page::Hash], cx),
+                self.nav_item("Charon settings", IconName::Settings, &[Page::About], cx),
             ])))
             .footer(SidebarFooter::new().when_some(system, |this, c| {
                 let used = c.total.saturating_sub(c.free);
@@ -775,8 +801,9 @@ impl CharonApp {
             .px_5()
             .pt_4()
             .pb_1()
-            .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
-            .child(div().truncate().text_size(ui::SM).text_color(cx.theme().muted_foreground).child(subtitle.to_string()))
+            .gap_1()
+            .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
+            .child(div().max_w(px(680.)).text_size(ui::SM).text_color(cx.theme().muted_foreground).child(subtitle.to_string()))
     }
 
     fn banner(&self, icon: IconName, text: &'static str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -795,11 +822,12 @@ impl CharonApp {
     }
 
     fn drive_picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let ask = if self.page == Page::Moved { "Send something to a different drive instead? Pick it here" } else { "1.  Where should they go?" };
         h_flex()
             .gap_2()
             .items_center()
             .flex_wrap()
-            .child(div().text_size(ui::SM).text_color(cx.theme().muted_foreground).child("Move to"))
+            .child(div().w_full().text_size(ui::SM).font_weight(FontWeight::MEDIUM).child(ask))
             .children(self.drives.iter().map(|d| {
                 let letter = d.letter;
                 let label = format!("{letter}:  {} free", fmt_size(d.free));
@@ -906,7 +934,7 @@ impl CharonApp {
 
     fn item_list(&self, items: &[Item], icon: IconName, empty: &str, cx: &mut Context<Self>) -> AnyElement {
         if items.is_empty() {
-            return empty_state(icon, empty.to_string(), "Charon looks in Program Files on every drive and in the Epic Games Launcher's list. To move any other folder, use Move any folder above.", None, cx);
+            return empty_state(icon, empty.to_string(), "Charon looks in Program Files on every drive and in the Epic Games Launcher's list. To move any other folder, use Move another folder.", None, cx);
         }
         let q = self.file_query.lock().unwrap().clone();
         let mut on: Vec<char> = items.iter().filter_map(|i| drives::letter_of(&i.path)).collect();
@@ -926,6 +954,13 @@ impl CharonApp {
         });
         let mut sorted: Vec<(Item, Option<u64>)> = items.iter().filter(|i| from.is_none() || drives::letter_of(&i.path) == from).filter(|i| q.is_empty() || i.name.to_lowercase().contains(&q) || i.path.to_string_lossy().to_lowercase().contains(&q)).map(|i| (i.clone(), self.size_of(&i.path))).collect();
         sorted.sort_by(|a, b| b.1.unwrap_or(0).cmp(&a.1.unwrap_or(0)).then_with(|| a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase())));
+        // Moving something tiny gains nothing: keep the list to what matters unless asked.
+        const WORTH_IT: u64 = 100 << 20;
+        let before = sorted.len();
+        if q.is_empty() && from.is_none() && !self.show_small && sorted.iter().any(|(_, s)| s.is_some_and(|s| s >= WORTH_IT)) {
+            sorted.retain(|(_, s)| s.is_none_or(|s| s >= WORTH_IT));
+        }
+        let small = before - sorted.len();
         let busy = self.busy();
         let target = self.target;
         let needs_admin = !self.admin;
@@ -935,6 +970,9 @@ impl CharonApp {
                 let same_drive = target.is_some() && drives::letter_of(&item.path) == target;
                 let size_text = size.map(fmt_size).unwrap_or_else(|| "measuring…".into());
                 let mut subtitle = item.path.display().to_string();
+                if scan::needs_caution(&item.name) {
+                    subtitle.push_str("  ·  may include drivers, best left here");
+                }
                 if item.pending_update {
                     subtitle.push_str("  ·  Epic shows an update waiting for this game");
                 }
@@ -951,7 +989,7 @@ impl CharonApp {
                     .outline()
                     .map(|b| match target.filter(|_| same_drive) {
                         Some(t) => b.label(format!("Already on {t}:")),
-                        None => b.label("Move").icon(Icon::new(IconName::ArrowRight)),
+                        None => b.label(match target { Some(t) => format!("Move to {t}:"), None => "Move".into() }).icon(Icon::new(IconName::ArrowRight)),
                     })
                     .tooltip(tooltip)
                     .disabled(busy || target.is_none() || same_drive || needs_admin)
@@ -965,6 +1003,7 @@ impl CharonApp {
             .flex_1()
             .min_h_0()
             .gap_3()
+            .child(div().pt_1().text_size(ui::SM).font_weight(FontWeight::MEDIUM).child(if self.page == Page::Games { "2.  Pick a game to move" } else { "2.  Pick a program to move" }))
             .child(h_flex().gap_3().items_center().flex_wrap().child(ui::search_box(&self.file_filter)).children(drive_tabs).child(div().text_size(ui::SM).text_color(cx.theme().muted_foreground).child(format!("{shown} of {}", items.len())))
             .child(div().flex_1())
             .when(self.page == Page::Programs, |d| {
@@ -973,7 +1012,7 @@ impl CharonApp {
                         .small()
                         .ghost()
                         .icon(Icon::new(IconName::FolderOpen))
-                        .label("Move any folder…")
+                        .label("Move another folder…")
                         .tooltip("Pick any big folder, for example a games or AI models folder, and move it the same safe way")
                         .disabled(self.busy() || !self.admin)
                         .on_click(cx.listener(|this, _, window, cx| this.pick_folder_to_move(window, cx))),
@@ -986,7 +1025,12 @@ impl CharonApp {
                     cx.notify();
                 })),
             ))
-            .child(div().id("item-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().children(ui::list_panel(rows, cx)).children(no_match)))
+            .child(div().id("item-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().children(ui::list_panel(rows, cx)).children(no_match).when(small > 0, |d| {
+                d.child(h_flex().pb_4().child(Button::new("show-small").small().ghost().label(format!("Show {small} more, each under 100 MB")).on_click(cx.listener(|this, _, _, cx| {
+                    this.show_small = true;
+                    cx.notify();
+                }))))
+            })))
             .into_any_element()
     }
 
@@ -1000,7 +1044,7 @@ impl CharonApp {
         }
         let freed: u64 = self.moves.iter().filter(|r| drives::letter_of(&r.source) != drives::letter_of(&r.dest)).map(|r| r.bytes).sum();
         let summary = div().text_size(ui::SM).text_color(cx.theme().muted_foreground).child(format!(
-            "{} moved · {} freed on the drives they came from",
+            "{} moved, {} freed",
             if self.moves.len() == 1 { "1 thing".to_string() } else { format!("{} things", self.moves.len()) },
             fmt_size(freed)
         ));
@@ -1014,7 +1058,7 @@ impl CharonApp {
                 let status = match health {
                     Health::Ok => fmt_size(r.bytes),
                     Health::DriveMissing => "Drive not connected".into(),
-                    Health::Broken => "Link or files missing".into(),
+                    Health::Broken => "Needs fixing".into(),
                 };
                 let rec = r.clone();
                 let back = Button::new(SharedString::from(format!("back-{}", r.source.display())))
@@ -1041,7 +1085,7 @@ impl CharonApp {
                 let broken = health != Health::Ok;
                 let fix = (broken && mover::link_fixable(r)).then(|| {
                     let rec = r.clone();
-                    Button::new(SharedString::from(format!("fix-{}", r.source.display()))).small().primary().label("Fix link").tooltip("Put the missing link back at the old place").on_click(cx.listener(move |this, _, window, cx| {
+                    Button::new(SharedString::from(format!("fix-{}", r.source.display()))).small().primary().label("Fix").tooltip("Makes it open from its old place again").on_click(cx.listener(move |this, _, window, cx| {
                         match mover::repair_link(&this.store, &rec) {
                             Ok(()) => alert(window, cx, "Fixed", format!("{} works from its old place again.", rec.name)),
                             Err(e) => alert(window, cx, "Couldn't fix it", format!("{e:#}")),
@@ -1052,7 +1096,7 @@ impl CharonApp {
                 });
                 let forget = broken.then(|| {
                     let rec = r.clone();
-                    Button::new(SharedString::from(format!("forget-{}", r.source.display()))).small().ghost().label("Forget").on_click(cx.listener(move |this, _, window, cx| this.confirm_forget(rec.clone(), window, cx)))
+                    Button::new(SharedString::from(format!("forget-{}", r.source.display()))).small().ghost().label("Remove from list").on_click(cx.listener(move |this, _, window, cx| this.confirm_forget(rec.clone(), window, cx)))
                 });
                 let protect = (!needs_admin && mover::is_unprotected(r)).then(|| {
                     let rec = r.clone();
@@ -1066,7 +1110,7 @@ impl CharonApp {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let rec = rec.clone();
                             this.start_job(format!("Protecting {}", rec.name), "Couldn't protect it", cx, move |report, _| {
-                                report(-1., "Setting the same permissions as Program Files…".into(), false);
+                                report(-1., "Locking the files so only administrators can change them…".into(), false);
                                 mover::protect(&rec)?;
                                 Ok(Done { title: "Protected".into(), body: format!("Only admins can change {} now.", rec.name) })
                             });
@@ -1074,7 +1118,7 @@ impl CharonApp {
                 });
                 let actions = h_flex().gap_2().children(protect).children(fix).children(forget).when(!broken, |d| d.children(relocate).child(back));
                 // The real files are at the destination.
-                path_menu(self.row(icon, r.name.clone(), format!("{}  →  {}", r.source.display(), r.dest.display()), status, actions, cx), r.dest.clone())
+                path_menu(self.row(icon, r.name.clone(), format!("Now in {}", r.dest.display()), status, actions, cx), r.dest.clone())
             })
             .collect();
         v_flex().flex_1().min_h_0().gap_3().child(summary).child(div().id("moved-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().children(ui::list_panel(rows, cx)))).into_any_element()
@@ -1177,8 +1221,8 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(v_flex().flex_1().min_w_0().child(div().text_size(ui::SM).child("Clean junk every Sunday")).child(div().text_size(ui::XS).text_color(muted).child(format!(
-                        "Temp files and caches that are ticked by default on the Cleanup page. Never the Recycle Bin or system settings. Log: {}",
+                    .child(v_flex().flex_1().min_w_0().child(div().text_size(ui::SM).child("Clean up junk every Sunday")).child(div().text_size(ui::XS).text_color(muted).child(format!(
+                        "Only what's ticked by default on the Clean up junk page. Never the Recycle Bin or system settings. Log: {}",
                         charon_core::cleanup::auto_log().display()
                     ))))
                     .child(auto_switch),
@@ -1209,7 +1253,7 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(v_flex().flex_1().min_w_0().child(div().text_size(ui::SM).child("Charon in Explorer's right-click menu")).child(div().text_size(ui::XS).text_color(muted).child("\"Check hash with Charon\" on files and \"Move to another drive with Charon\" on folders. On Windows 11 they're under Show more options.")))
+                    .child(v_flex().flex_1().min_w_0().child(div().text_size(ui::SM).child("Charon in Explorer's right-click menu")).child(div().text_size(ui::XS).text_color(muted).child("\"Check this download with Charon\" on files and \"Move to another drive with Charon\" on folders. On Windows 11 they're under Show more options.")))
                     .child(gpui_kit::component::switch::Switch::new("shellmenu").checked(charon_core::shellmenu::installed(base)).on_change(cx.listener(move |_, v: &bool, window, cx| {
                         let r = match std::env::current_exe() {
                             Ok(exe) if *v => charon_core::shellmenu::install(base, &exe),
@@ -1227,7 +1271,7 @@ impl CharonApp {
             .child(settings_card(
                 "Keyboard",
                 v_flex().gap_1().children(
-                    [("Ctrl+F", "Search the page"), ("Ctrl+1 … Ctrl+9", "Programs, Epic Games, Moved, Disk Analyzer, Duplicates, Cleanup, Uninstaller, Startup, Updates"), ("Ctrl+,", "Settings"), ("Shift+F10", "Right-click menu of the focused row")]
+                    [("Ctrl+F", "Search the page"), ("Ctrl+1 … Ctrl+9", "Home, then the first eight pages in the menu"), ("Ctrl+,", "Settings"), ("Shift+F10", "Right-click menu of the focused row")]
                         .map(|(k, what)| h_flex().gap_3().items_start().child(div().w(px(120.)).flex_none().text_size(ui::SM).font_weight(FontWeight::MEDIUM).child(k)).child(div().flex_1().min_w_0().text_size(ui::SM).text_color(muted).child(what))),
                 ),
                 cx,
@@ -1238,8 +1282,8 @@ impl CharonApp {
             .child(p("Every move copies the files first, checks each one, and only then deletes the original. If anything fails, Charon puts everything back. If your PC turns off mid-move, Charon finishes or undoes it the next time it starts."))
             .child(p("Close a program before moving it. Keep the target drive connected: a program on a removed drive won't start until the drive is back."))
             .child(p("Charon never moves Windows' own folders or Microsoft Store apps (use Settings › Apps for those)."))
-            .child(p("Anything Charon deletes for you (uninstall leftovers, duplicates, files in the Disk Analyzer) goes to the Recycle Bin, and registry keys are saved to a .reg backup first. Cleanup is the exception: caches and temp files are deleted for good, which is what frees the space."))
-            .child(p("Tweaks and Startup changes are switches: flip them back any time."))
+            .child(p("Anything Charon deletes for you (uninstall leftovers, duplicates, files you pick in What's taking space) goes to the Recycle Bin, and registry keys are saved to a .reg backup first. Clean up junk is the exception: caches and temp files are deleted for good, which is what frees the space."))
+            .child(p("Windows options and startup apps are switches: flip them back any time."))
             .child(div().text_size(ui::XS).text_color(muted).child(format!("Version {} · Saved moves: {} · Registry backups: {}", env!("CARGO_PKG_VERSION"), self.store.path().display(), charon_core::uninstall::backup_dir().display())))
             .child(h_flex().gap_2().child({
                 let dir = self.store.path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
@@ -1259,23 +1303,24 @@ impl Render for CharonApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.narrow = window.viewport_size().width < px(960.);
         let (title, subtitle) = match self.page {
-            Page::Programs => ("Programs", "Program folders on all your drives, biggest first. Pick a drive, then press Move."),
-            Page::Games => ("Epic Games", "Games installed with the Epic Games Launcher, which has no move option of its own."),
-            Page::Moved => ("Moved", "Everything Charon has moved. Move something back any time."),
-            Page::Analyzer => ("Disk Analyzer", "See what fills your drives: folders by size, a map of the space, the biggest files and file types."),
-            Page::Uninstaller => ("Uninstaller", "Remove programs completely: their own uninstaller first, then the files and registry entries they leave behind."),
-            Page::Cleanup => ("Cleanup", "Free space taken by temp files, caches, crash dumps and old update files."),
-            Page::Health => ("PC Health", "How your PC is doing: processor, memory, disks, graphics and battery, with tips."),
-            Page::Startup => ("Startup", "Programs that start with Windows. Fewer of them means a faster start and more free memory."),
-            Page::Updates => ("Updates", "Apps with newer versions, found by winget. Update one, or all at once."),
-            Page::Install => ("Install apps", "Set up a new PC in one go: pick a ready-made set or the apps you want."),
-            Page::Tweaks => ("Tweaks", "Small Windows settings that make it calmer and quicker. Each one can be switched back."),
-            Page::CtxMenu => ("Right-click menu", "What programs added to Explorer's right-click menu. Hide what you never use."),
-            Page::Hash => ("File hash", "Check that a file is exactly the one its publisher released."),
-            Page::Dupes => ("Duplicates", "Identical files in more than one place. Keep one copy, send the rest to the Recycle Bin."),
-            Page::About => ("Settings", "How Charon looks, how it keeps your files safe, and where it keeps its records."),
+            Page::Home => ("What do you want to do?", "Pick a task. Nothing changes until you say so."),
+            Page::Programs | Page::Games => ("Move programs", "Put big programs on a drive with more room. They open exactly as before, and you can move them back any time."),
+            Page::Moved => ("Move programs", "These live on another drive now and still open as usual. Move one back whenever you like."),
+            Page::Analyzer => ("What's taking space", "Pick a drive to see its biggest folders and files. Looking changes nothing."),
+            Page::Uninstaller => ("Uninstall apps", "Removes an app, then shows the files it left behind so you can delete those too."),
+            Page::Cleanup => ("Clean up junk", "Files that Windows and your apps no longer need. What's already ticked is safe to delete."),
+            Page::Health => ("PC checkup", "What needs your attention, and how busy your PC is right now."),
+            Page::Startup => ("Startup apps", "These open by themselves when you turn on your PC. Switch off the ones you don't need and Windows starts faster. They stay installed."),
+            Page::Updates => ("Update apps", "Newer versions of the apps you have. Update one, or all of them at once."),
+            Page::Install => ("Install apps", "Tick the apps you want, or start from a ready-made set, then press Install."),
+            Page::Tweaks => ("Windows options", "Switch off ads, pop-ups and other small annoyances. You can switch each one back any time."),
+            Page::CtxMenu => ("Windows options", "What you see when you right-click a file or folder. Hide what you never use; the programs stay installed."),
+            Page::Hash => ("Check a download", "Makes sure a file you downloaded is the real one and arrived undamaged."),
+            Page::Dupes => ("Duplicate files", "Finds files you have more than once, even under other names. Keep one; the rest go to the Recycle Bin."),
+            Page::About => ("Charon settings", "How Charon looks, updates and keeps your files safe."),
         };
         let content: AnyElement = match self.page {
+            Page::Home => self.home_page(cx),
             Page::Programs => self.item_list(&self.programs, IconName::Package, "No programs found.", cx),
             Page::Games => self.item_list(&self.games, IconName::Gamepad2, "No Epic Games games found.", cx),
             Page::Moved => self.moved_list(cx),
@@ -1296,6 +1341,25 @@ impl Render for CharonApp {
         let update_banner = self.self_update_banner(cx);
         let show_picker = matches!(self.page, Page::Programs | Page::Games) || (self.page == Page::Moved && !self.moves.is_empty());
         let job = self.job_card(cx);
+        let tabs = [MOVE_TABS, WINDOWS_TABS].into_iter().find(|t| t.contains(&self.page)).map(|pages| {
+            let tabs = pages.iter().map(|&p| {
+                let label = match p {
+                    Page::Games => "Epic games".to_string(),
+                    Page::Moved if !self.moves.is_empty() => format!("Already moved ({})", self.moves.len()),
+                    Page::Moved => "Already moved".into(),
+                    Page::Tweaks => "Annoyances".into(),
+                    Page::CtxMenu => "Right-click menu".into(),
+                    _ => "Programs".into(),
+                };
+                let b = Button::new(SharedString::from(format!("tab-{label}"))).label(label).on_click(cx.listener(move |this, _, _, cx| {
+                    this.page = p;
+                    this.refresh();
+                    cx.notify();
+                }));
+                (b, p == self.page)
+            }).collect::<Vec<_>>();
+            ui::tab_strip(tabs, cx)
+        });
         h_flex()
             .track_focus(&self.keys)
             .on_key_down(cx.listener(Self::on_key))
@@ -1311,6 +1375,7 @@ impl Render for CharonApp {
                     .h_full()
                     .child(self.header(title, subtitle, cx))
                     .child(v_flex().flex_1().min_h_0().px_5().pt_4().gap_3()
+                    .children(tabs)
                     .children(update_banner)
                     .when(!self.admin && self.page != Page::About, |this| {
                         this.child(self.banner(IconName::ShieldAlert, "Charon is not running as administrator, so it can't change Program Files. Right-click Charon and choose Run as administrator.", cx))
@@ -1405,6 +1470,7 @@ pub fn saved_window_bounds(cx: &App) -> Option<WindowBounds> {
 fn start_page() -> Page {
     let want = test_root().and_then(|_| std::env::var("CHARON_PAGE").ok()).unwrap_or_default();
     match want.as_str() {
+        "programs" => Page::Programs,
         "games" => Page::Games,
         "moved" => Page::Moved,
         "analyzer" => Page::Analyzer,
@@ -1419,7 +1485,7 @@ fn start_page() -> Page {
         "hash" => Page::Hash,
         "ctxmenu" => Page::CtxMenu,
         "settings" => Page::About,
-        _ => Page::Programs,
+        _ => Page::Home,
     }
 }
 

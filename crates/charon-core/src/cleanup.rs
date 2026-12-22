@@ -126,13 +126,13 @@ pub fn targets() -> Vec<Target> {
     browsers.extend(firefox_caches(&local));
     let t = |id, name, about, dirs: Vec<PathBuf>, keep, admin, on| Target { id, name, about, kind: Kind::Folders(dirs), keep_newer_than: keep, admin, default_on: on };
     vec![
-        t("user-temp", "Temporary files", "Files programs left in your temp folder. Anything changed in the last day is kept.", vec![user_temp], DAY, false, true),
-        t("win-temp", "Windows temporary files", "Windows' own temp folder.", vec![win.join("Temp")], DAY, true, true),
-        t("wu-cache", "Windows Update downloads", "Update files Windows already installed. It downloads again what it still needs.", vec![win.join(r"SoftwareDistribution\Download")], Duration::ZERO, true, true),
+        t("user-temp", "Temporary files", "Files your apps made for a moment and never deleted. Anything from the last day is kept.", vec![user_temp], DAY, false, true),
+        t("win-temp", "Windows temporary files", "The same, left by Windows itself.", vec![win.join("Temp")], DAY, true, true),
+        t("wu-cache", "Installed Windows updates", "The downloads of updates you already have.", vec![win.join(r"SoftwareDistribution\Download")], Duration::ZERO, true, true),
         t(
             "delivery-opt",
-            "Delivery Optimization cache",
-            "Update pieces Windows keeps to share with other PCs.",
+            "Updates kept for other PCs",
+            "Windows keeps pieces of updates to share with other computers. You don't need them.",
             vec![win.join(r"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache")],
             Duration::ZERO,
             true,
@@ -140,8 +140,8 @@ pub fn targets() -> Vec<Target> {
         ),
         t(
             "crash",
-            "Crash dumps and error reports",
-            "Memory dumps and reports saved when programs or Windows crashed.",
+            "Crash reports",
+            "Saved when an app or Windows crashed. Only useful to a developer looking into it.",
             vec![local.join("CrashDumps"), local.join(r"Microsoft\Windows\WER"), pdata.join(r"Microsoft\Windows\WER"), win.join("Minidump"), win.join("LiveKernelReports")],
             Duration::ZERO,
             false,
@@ -149,19 +149,19 @@ pub fn targets() -> Vec<Target> {
         ),
         t(
             "win-logs",
-            "Windows log files",
-            "Old logs from Windows updates and setup (CBS, DISM, setup). Logs from the last day are kept.",
+            "Old Windows logs",
+            "Notes Windows wrote while updating. Only useful when something is broken.",
             vec![win.join(r"Logs\CBS"), win.join(r"Logs\DISM"), win.join(r"Logs\MoSetup"), win.join(r"Logs\WindowsUpdate"), win.join(r"Panther\UnattendGC")],
             DAY,
             true,
             false,
         ),
-        t("thumbs", "Thumbnail cache", "Small previews Explorer makes of pictures and videos. It rebuilds them as you browse.", vec![local.join(r"Microsoft\Windows\Explorer")], Duration::ZERO, false, false),
-        t("browsers", "Browser caches", "Cached pages and images in Chrome, Edge, Brave, Vivaldi and Firefox. Your logins, history and bookmarks are not touched. Close the browser first.", browsers, Duration::ZERO, false, true),
+        t("thumbs", "Picture previews", "The small previews in your folders. Windows makes them again as you browse.", vec![local.join(r"Microsoft\Windows\Explorer")], Duration::ZERO, false, false),
+        t("browsers", "Browser temporary files", "Saved bits of websites in Chrome, Edge, Brave, Vivaldi and Firefox. Your logins, history and bookmarks are not touched. Close the browser first.", browsers, Duration::ZERO, false, true),
         t(
             "shaders",
-            "Graphics shader caches",
-            "Shaders saved by NVIDIA, AMD and DirectX. Games rebuild them, so the next launch can be a bit slower.",
+            "Game graphics files",
+            "Prepared graphics that games rebuild by themselves. The next launch can be a bit slower.",
             vec![local.join(r"NVIDIA\DXCache"), local.join(r"NVIDIA\GLCache"), local.join(r"NVIDIA Corporation\NV_Cache"), local.join("D3DSCache"), local.join(r"AMD\DxCache"), local.join(r"AMD\DxcCache"), local.join(r"AMD\GLCache"), local.join(r"AMD\VkCache")],
             Duration::ZERO,
             false,
@@ -169,7 +169,7 @@ pub fn targets() -> Vec<Target> {
         ),
         t(
             "dev",
-            "Developer caches",
+            "Programming tool downloads",
             "Download caches of npm, pip, uv, Yarn and Go. They download again when needed.",
             vec![local.join("npm-cache"), local.join(r"pip\Cache"), local.join(r"uv\cache"), local.join(r"Yarn\Cache"), local.join("go-build")],
             Duration::ZERO,
@@ -178,8 +178,8 @@ pub fn targets() -> Vec<Target> {
         ),
         t(
             "app-caches",
-            "App caches",
-            "Caches of Discord, Spotify, Teams, Slack, VS Code and Steam's built-in browser. Close those apps first; they rebuild their caches.",
+            "Temporary files of popular apps",
+            "From Discord, Spotify, Teams, Slack, VS Code and Steam. Close those apps first.",
             {
                 let roaming = env("APPDATA").unwrap_or_default();
                 let mut v = Vec::new();
@@ -240,7 +240,7 @@ pub fn targets() -> Vec<Target> {
         },
         Target {
             id: "hibernation",
-            name: "Hibernation file",
+            name: "Hibernation",
             about: "Turns off hibernation, which removes hiberfil.sys. Also turns off Fast Startup. To undo, run: powercfg /hibernate on",
             kind: Kind::Hibernation,
             keep_newer_than: Duration::ZERO,
@@ -250,7 +250,7 @@ pub fn targets() -> Vec<Target> {
         Target {
             id: "components",
             name: "Old Windows update files",
-            about: "Windows' own cleanup (DISM) of update files that newer updates replaced. Can take several minutes.",
+            about: "Parts of Windows that newer updates replaced. Can take several minutes.",
             kind: Kind::ComponentStore,
             keep_newer_than: Duration::ZERO,
             admin: true,

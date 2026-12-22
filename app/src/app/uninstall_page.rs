@@ -351,7 +351,7 @@ impl CharonApp {
                     sub.push(app.publisher.clone());
                 }
                 if !app.version.is_empty() {
-                    sub.push(format!("v{}", app.version));
+                    sub.push(format!("version {}", app.version));
                 }
                 if !app.install_date.is_empty() {
                     sub.push(format!("installed {}", nice_date(&app.install_date)));
@@ -371,8 +371,8 @@ impl CharonApp {
                         Button::new(SharedString::from(format!("left-{id}")))
                             .small()
                             .ghost()
-                            .label("Leftovers")
-                            .tooltip("Find this program's files without uninstalling it (for broken uninstallers)")
+                            .label("Won't uninstall?")
+                            .tooltip("If its own uninstaller is broken: lists the app's files so you can delete them yourself")
                             .disabled(busy)
                             .on_click(cx.listener(move |this, _, _, cx| this.start_leftover_scan(a1.clone(), cx))),
                     )
@@ -499,7 +499,7 @@ impl CharonApp {
                             .label("Remove")
                             .disabled(busy || testing)
                             .on_click(cx.listener(move |this, _, window, cx| this.confirm_remove_store(app.clone(), window, cx)));
-                        let sub = if a.often_unused { format!("Often unused  ·  {}  ·  v{}", a.package, a.version) } else { format!("{}  ·  v{}", a.package, a.version) };
+                        let sub = if a.often_unused { "Most people never use this one".to_string() } else { format!("Version {}", a.version) };
                         self.row(if a.often_unused { IconName::Ghost } else { IconName::LayoutGrid }, a.name.clone(), sub, String::new(), button, cx)
                     })
                     .collect();

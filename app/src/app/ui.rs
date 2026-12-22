@@ -9,9 +9,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// Text steps: details, body, titles inside a page.
-pub(crate) const XS: Pixels = px(12.);
-pub(crate) const SM: Pixels = px(13.);
-pub(crate) const MD: Pixels = px(14.);
+pub(crate) const XS: Pixels = px(13.);
+pub(crate) const SM: Pixels = px(14.);
+pub(crate) const MD: Pixels = px(15.);
 
 /// The colour themes: Catppuccin accents over its dark (Mocha) and light (Latte) sets.
 /// Accent, hover and tint on dark, then the same on light, where accents are darkened until text on them reads.

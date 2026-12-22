@@ -448,7 +448,7 @@ pub fn extra_findings(startup_on: usize, recycle_bytes: u64, reboot: bool) -> Ve
         out.push(Finding { severity: Severity::Tip, text: format!("{startup_on} programs start with Windows. Turning off the ones you don't need makes startup faster."), action: "startup" });
     }
     if recycle_bytes > 5 * 1024 * 1024 * 1024 {
-        out.push(Finding { severity: Severity::Tip, text: format!("The Recycle Bin holds {:.1} GB. Empty it on the Cleanup page.", recycle_bytes as f64 / 1073741824.0), action: "cleanup" });
+        out.push(Finding { severity: Severity::Tip, text: format!("The Recycle Bin holds {:.1} GB. Empty it under Clean up junk.", recycle_bytes as f64 / 1073741824.0), action: "cleanup" });
     }
     out
 }

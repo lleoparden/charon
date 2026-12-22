@@ -124,11 +124,11 @@ pub const DEBLOAT_GROUPS: &[&str] = &["Ads and suggestions", "Privacy", "AI"];
 
 pub fn all() -> Vec<Tweak> {
     vec![
-        Tweak { id: "ext", group: "Explorer", name: "Show file extensions", about: "See .exe, .pdf and so on, so it's clear what a file really is.", sets: vec![dw(ADV, "HideFileExt", 0, 1)], needs_explorer_restart: false },
-        Tweak { id: "hidden", group: "Explorer", name: "Show hidden files", about: "Show files and folders that are hidden.", sets: vec![dw(ADV, "Hidden", 1, 2)], needs_explorer_restart: false },
+        Tweak { id: "ext", group: "Files and folders", name: "Show file extensions", about: "See .exe, .pdf and so on, so it's clear what a file really is.", sets: vec![dw(ADV, "HideFileExt", 0, 1)], needs_explorer_restart: false },
+        Tweak { id: "hidden", group: "Files and folders", name: "Show hidden files", about: "Show files and folders that are hidden.", sets: vec![dw(ADV, "Hidden", 1, 2)], needs_explorer_restart: false },
         Tweak {
             id: "classic-menu",
-            group: "Explorer",
+            group: "Files and folders",
             name: "Classic right-click menu",
             about: "Right-click shows the full menu right away, without \"Show more options\".",
             sets: vec![RegSet { key: hkcu(&format!(r"{CLASSIC_MENU}\InprocServer32")), name: "", on: Val::Str(""), off: Val::NoKey }, RegSet { key: hkcu(CLASSIC_MENU), name: "", on: Val::Absent, off: Val::NoKey }],
