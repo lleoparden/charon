@@ -111,6 +111,21 @@ pub fn clean_old(exe: &Path) {
     let _ = std::fs::remove_file(old_path(exe));
 }
 
+/// The installer's entry in Windows' list of installed apps (AppId in installer/charon.iss).
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{7C1B5E0A-3F0D-4E57-9B1C-5D0C4A9E2F61}_is1";
+
+/// After an update, Windows' installed apps list should show the new version too.
+/// Does nothing for a Charon that wasn't installed with the setup.
+pub fn note_installed_version(exe: &Path, version: &str) {
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE};
+    let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
+    let Ok(k) = hklm.open_subkey_with_flags(UNINSTALL_KEY, KEY_READ | KEY_SET_VALUE) else { return };
+    let dir: String = k.get_value("InstallLocation").unwrap_or_default();
+    if exe.parent().is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(dir.trim_end_matches('\\'))) {
+        let _ = k.set_value("DisplayVersion", &version);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

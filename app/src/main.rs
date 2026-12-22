@@ -15,6 +15,25 @@ fn main() {
         cleanup::run_auto(&cleanup::auto_targets(all, charon_core::is_admin()), &cleanup::auto_log());
         return;
     }
+    // Run by the installer (installer/charon.iss), already as admin.
+    if let Some(step) = std::env::args().nth(1).filter(|a| a == "--installed" || a == "--uninstalling") {
+        use charon_core::{cleanup, shellmenu, shortcut};
+        if step == "--uninstalling" {
+            // What Charon added outside its own folder. Its record of moved programs stays: their links still need it.
+            let _ = shellmenu::remove(shellmenu::CLASSES);
+            let _ = cleanup::schedule_auto_clean(false, std::path::Path::new(""));
+            let _ = shortcut::remove(&shortcut::desktop());
+        } else if let Ok(exe) = std::env::current_exe() {
+            // They may point at a charon.exe used before the setup.
+            if shellmenu::installed(shellmenu::CLASSES) {
+                let _ = shellmenu::install(shellmenu::CLASSES, &exe);
+            }
+            if cleanup::auto_clean_scheduled() {
+                let _ = cleanup::schedule_auto_clean(true, &exe);
+            }
+        }
+        return;
+    }
     let testing = std::env::var_os("CHARON_TEST_ROOT").is_some();
     // Opening Charon twice shows the open window instead (checked before the admin prompt).
     let after_update = std::env::args().any(|a| a == "--after-update");
@@ -37,6 +56,9 @@ fn main() {
         return;
     }
     if !testing {
+        if let Ok(exe) = std::env::current_exe() {
+            charon_core::selfupdate::note_installed_version(&exe, env!("CARGO_PKG_VERSION"));
+        }
         charon_core::claim_single_instance();
     }
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(|cx| {

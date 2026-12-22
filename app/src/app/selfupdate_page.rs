@@ -1,4 +1,5 @@
-//! Charon updating itself: a daily check, a banner when a new version is out, and the Settings section.
+//! Charon updating itself: a daily check that installs what it finds (or a banner, if the user
+//! turned that off), and the Settings section.
 
 use super::*;
 use charon_core::selfupdate::{self, Release};
@@ -10,6 +11,9 @@ pub(super) enum UpdState {
     Checking,
     UpToDate,
     Available(Release),
+    Downloading(String),
+    /// The new exe is in place; it runs from the next start.
+    Ready(String),
     Failed(String),
 }
 
@@ -24,7 +28,7 @@ fn data_file(name: &str) -> PathBuf {
     std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join("Charon").join(name)
 }
 
-/// On unless the user turned it off in Settings.
+/// Automatic updates: on unless the user turned them off in Settings.
 fn auto_on() -> bool {
     !data_file("no-update-check").exists()
 }
@@ -44,6 +48,12 @@ fn checked_recently() -> bool {
     charon_core::store::now_secs().saturating_sub(last) < 24 * 3600
 }
 
+/// Starts the new exe an update put in place, and leaves.
+fn restart() -> std::io::Result<std::convert::Infallible> {
+    std::process::Command::new(std::env::current_exe()?).arg("--after-update").spawn()?;
+    std::process::exit(0)
+}
+
 impl CharonApp {
     pub(super) fn check_self_update(&mut self) {
         *self.selfupdate.state.lock().unwrap() = UpdState::Checking;
@@ -53,11 +63,24 @@ impl CharonApp {
             let f = data_file("update-check.txt");
             let _ = std::fs::create_dir_all(f.parent().unwrap());
             let _ = std::fs::write(f, charon_core::store::now_secs().to_string());
-            *slot.lock().unwrap() = match selfupdate::latest() {
-                Ok(r) if selfupdate::is_newer(&r.version, env!("CARGO_PKG_VERSION")) => UpdState::Available(r),
+            let found = match selfupdate::latest() {
+                Ok(r) if selfupdate::is_newer(&r.version, env!("CARGO_PKG_VERSION")) => {
+                    if auto_on() {
+                        *slot.lock().unwrap() = UpdState::Downloading(r.version.clone());
+                        shared.lock().unwrap().dirty = true;
+                        // If it can't, offer the update instead: pressing Update shows the reason.
+                        match std::env::current_exe().map_err(Into::into).and_then(|exe| selfupdate::install(&r, &exe)) {
+                            Ok(()) => UpdState::Ready(r.version),
+                            Err(_) => UpdState::Available(r),
+                        }
+                    } else {
+                        UpdState::Available(r)
+                    }
+                }
                 Ok(_) => UpdState::UpToDate,
                 Err(e) => UpdState::Failed(format!("{e:#}")),
             };
+            *slot.lock().unwrap() = found;
             shared.lock().unwrap().dirty = true;
         });
     }
@@ -85,9 +108,7 @@ impl CharonApp {
                         report(-1., "Downloading and checking the new version…".into(), true);
                         let exe = std::env::current_exe()?;
                         selfupdate::install(&r, &exe)?;
-                        // The new exe is in place: start it and leave.
-                        std::process::Command::new(&exe).arg("--after-update").spawn()?;
-                        std::process::exit(0);
+                        match restart()? {}
                     });
                 });
                 true
@@ -97,12 +118,22 @@ impl CharonApp {
 
     /// The "new version" banner at the top of every page.
     pub(super) fn self_update_banner(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let UpdState::Available(r) = self.selfupdate.state.lock().unwrap().clone() else { return None };
         if self.selfupdate.dismissed {
             return None;
         }
+        let state = self.selfupdate.state.lock().unwrap().clone();
+        let (text, button) = match state {
+            UpdState::Available(r) => (
+                format!("Charon {} is out. You have {}.", r.version, env!("CARGO_PKG_VERSION")),
+                Button::new("self-update").label("Update").on_click(cx.listener(move |this, _, window, cx| this.confirm_self_update(r.clone(), window, cx))),
+            ),
+            UpdState::Ready(v) => (format!("Charon updated itself to {v}. It takes over the next time you open it."), Button::new("self-update").label("Restart now").on_click(|_, window, cx| {
+                let Err(e) = restart();
+                alert(window, cx, "Couldn't restart Charon", format!("Close it and open it again. ({e})"));
+            })),
+            _ => return None,
+        };
         let theme = cx.theme().clone();
-        let one = r.clone();
         Some(
             h_flex()
                 .gap_3()
@@ -114,8 +145,8 @@ impl CharonApp {
                 .border_color(theme.primary.opacity(0.5))
                 .bg(theme.primary.opacity(0.06))
                 .child(Icon::new(IconName::CircleArrowUp).text_color(theme.primary))
-                .child(div().flex_1().min_w_0().text_size(ui::SM).child(format!("Charon {} is out. You have {}.", r.version, env!("CARGO_PKG_VERSION"))))
-                .child(Button::new("self-update").small().primary().label("Update").disabled(self.busy()).on_click(cx.listener(move |this, _, window, cx| this.confirm_self_update(one.clone(), window, cx))))
+                .child(div().flex_1().min_w_0().text_size(ui::SM).child(text))
+                .child(button.small().primary().disabled(self.busy()))
                 .child(Button::new("self-update-later").small().ghost().label("Later").on_click(cx.listener(|this, _, _, cx| {
                     this.selfupdate.dismissed = true;
                     cx.notify();
@@ -133,6 +164,8 @@ impl CharonApp {
             UpdState::Checking => "Checking…".into(),
             UpdState::UpToDate => "You have the latest version.".into(),
             UpdState::Available(r) => format!("Version {} is available.", r.version),
+            UpdState::Downloading(v) => format!("Downloading version {v}…"),
+            UpdState::Ready(v) => format!("Version {v} is installed. It takes over the next time you open Charon."),
             UpdState::Failed(e) => format!("Couldn't check: {e}"),
         };
         let testing = test_root().is_some();
@@ -142,7 +175,7 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(v_flex().flex_1().min_w_0().child(div().text_size(ui::SM).child("Check for updates automatically")).child(div().text_size(ui::XS).text_color(theme.muted_foreground).child("Once a day when Charon starts. Nothing is installed without asking you.")))
+                    .child(v_flex().flex_1().min_w_0().child(div().text_size(ui::SM).child("Update Charon automatically")).child(div().text_size(ui::XS).text_color(theme.muted_foreground).child("Looks once a day when Charon starts. A new version is checked, then used from the next start.")))
                     .child(gpui_kit::component::switch::Switch::new("self-update-auto").checked(auto_on()).on_change(cx.listener(|_, v: &bool, _, cx| {
                         set_auto(*v);
                         cx.notify();
@@ -153,7 +186,7 @@ impl CharonApp {
                     .gap_3()
                     .items_center()
                     .child(div().text_size(ui::SM).child(format!("Version {}", env!("CARGO_PKG_VERSION"))))
-                    .child(Button::new("self-update-check").small().outline().icon(Icon::new(IconName::RefreshCw)).label("Check now").disabled(matches!(state, UpdState::Checking) || testing).on_click(cx.listener(|this, _, _, cx| {
+                    .child(Button::new("self-update-check").small().outline().icon(Icon::new(IconName::RefreshCw)).label("Check now").disabled(matches!(state, UpdState::Checking | UpdState::Downloading(_) | UpdState::Ready(_)) || testing).on_click(cx.listener(|this, _, _, cx| {
                         this.check_self_update();
                         cx.notify();
                     })))

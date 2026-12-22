@@ -13,3 +13,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+  setup:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p charon --release
+      - name: Build the setup
+        shell: pwsh
+        run: |
+          $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages.Where({ $_.name -eq 'charon' }).version
+          "V=$v" >> $env:GITHUB_ENV
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Q "/DAppVersion=$v" installer\charon.iss
+      - name: Install, update and uninstall it
+        shell: pwsh
+        run: ./installer/test.ps1 -Version $env:V
+      - uses: actions/upload-artifact@v4
+        with:
+          name: charon
+          path: |
+            target/release/charon.exe
+            target/setup/charon-setup.exe

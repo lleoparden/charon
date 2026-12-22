@@ -1,15 +1,21 @@
-//! Start menu and desktop shortcuts to Charon (it's a single exe with no installer).
+//! Start menu and desktop shortcuts to Charon: the installer's (all users) or the ones made in Settings.
 
 use anyhow::{Context, Result, ensure};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 pub fn start_menu() -> PathBuf {
-    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(r"Microsoft\Windows\Start Menu\Programs\Charon.lnk")
+    shared_or_own("ProgramData", "APPDATA", r"Microsoft\Windows\Start Menu\Programs\Charon.lnk")
 }
 
 pub fn desktop() -> PathBuf {
-    std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join(r"Desktop\Charon.lnk")
+    shared_or_own("PUBLIC", "USERPROFILE", r"Desktop\Charon.lnk")
+}
+
+/// The all-users shortcut the installer made, if it's there; otherwise this user's own.
+fn shared_or_own(shared: &str, own: &str, rel: &str) -> PathBuf {
+    let at = |var| std::env::var_os(var).map(PathBuf::from).unwrap_or_default().join(rel);
+    Some(at(shared)).filter(|p| p.exists()).unwrap_or_else(|| at(own))
 }
 
 /// Writes a .lnk pointing at `target`, through Windows' own shell (WScript.Shell).
