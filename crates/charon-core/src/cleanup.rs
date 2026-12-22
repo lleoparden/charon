@@ -338,7 +338,7 @@ fn old_files(dir: &Path, cutoff: SystemTime) -> Vec<(PathBuf, u64)> {
             }
             if m.is_dir() {
                 stack.push(e.path());
-            } else if touched(&m) < cutoff && !e.file_name().eq_ignore_ascii_case("desktop.ini") {
+            } else if !crate::fsutil::is_online_only(&m) && touched(&m) < cutoff && !e.file_name().eq_ignore_ascii_case("desktop.ini") {
                 out.push((e.path(), m.len()));
             }
         }

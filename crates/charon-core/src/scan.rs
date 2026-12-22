@@ -30,7 +30,7 @@ pub fn can_move(path: &Path) -> Result<(), String> {
         return Err("That isn't a plain folder (it may already be a link).".into());
     }
     if !crate::analyzer::can_delete(path) {
-        return Err("That folder is part of Windows or holds many programs' data, so Charon won't move it.".into());
+        return Err("That folder is part of Windows, holds many programs' data, or was already moved by Charon (see the Moved page).".into());
     }
     if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
         const KNOWN: &[&str] = &["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "OneDrive", "AppData", "Favorites", "Links", "Saved Games", "Contacts", "Searches"];

@@ -157,22 +157,22 @@ impl CharonApp {
         window.open_alert_dialog(cx, move |a, _, _| {
             let (entity, path) = (entity.clone(), path.clone());
             a.title(title.clone()).description(desc.clone()).ok_text("Move to Recycle Bin").show_cancel(true).on_ok(move |_, window, cx| {
-                match charon_core::uninstall::recycle(std::slice::from_ref(&path)) {
-                    Ok(()) => {
-                        let _ = entity.update(cx, |this, cx| {
-                            if let Some(scan) = this.analyzer.scan.as_mut() {
-                                let scan = Arc::make_mut(scan);
-                                match node {
-                                    Some(id) => scan.forget_dir(id),
-                                    None => scan.forget_file(&path, size),
-                                }
+                let path = path.clone();
+                let _ = entity.update(cx, |this, cx| {
+                    let scanned = this.analyzer.scan.as_ref().map(|s| s.root.clone());
+                    this.recycle_then(vec![path.clone()], window, cx, move |this, _| {
+                        // Node numbers belong to one scan: skip if another one finished meanwhile.
+                        if let Some(scan) = this.analyzer.scan.as_mut().filter(|s| Some(&s.root) == scanned.as_ref()) {
+                            let scan = Arc::make_mut(scan);
+                            match node.filter(|id| scan.path_of(*id) == path) {
+                                Some(id) => scan.forget_dir(id),
+                                None if node.is_none() => scan.forget_file(&path, size),
+                                None => {}
                             }
-                            this.rebuild_visible();
-                            cx.notify();
-                        });
-                    }
-                    Err(e) => alert(window, cx, "Couldn't delete it", format!("{e:#}")),
-                }
+                        }
+                        this.rebuild_visible();
+                    });
+                });
                 true
             })
         });
@@ -204,22 +204,18 @@ impl CharonApp {
         window.open_alert_dialog(cx, move |a, _, _| {
             let (entity, files) = (entity.clone(), files.clone());
             a.title(title.clone()).description(desc.clone()).ok_text("Move to Recycle Bin").show_cancel(true).on_ok(move |_, window, cx| {
-                let paths: Vec<PathBuf> = files.iter().map(|f| f.0.clone()).collect();
-                match charon_core::uninstall::recycle(&paths) {
-                    Ok(()) => {
-                        let _ = entity.update(cx, |this, cx| {
-                            if let Some(scan) = this.analyzer.scan.as_mut() {
-                                let scan = Arc::make_mut(scan);
-                                for (p, size) in &files {
-                                    scan.forget_file(p, *size);
-                                }
+                let files = files.clone();
+                let _ = entity.update(cx, |this, cx| {
+                    this.recycle_then(files.iter().map(|f| f.0.clone()).collect(), window, cx, move |this, _| {
+                        if let Some(scan) = this.analyzer.scan.as_mut() {
+                            let scan = Arc::make_mut(scan);
+                            for (p, size) in &files {
+                                scan.forget_file(p, *size);
+                                this.analyzer.picked.remove(p);
                             }
-                            this.analyzer.picked.clear();
-                            cx.notify();
-                        });
-                    }
-                    Err(e) => alert(window, cx, "Couldn't delete them", format!("{e:#}")),
-                }
+                        }
+                    });
+                });
                 true
             })
         });

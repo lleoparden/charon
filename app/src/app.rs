@@ -190,8 +190,11 @@ pub fn fmt_size(b: u64) -> String {
 }
 
 fn alert(window: &mut Window, cx: &mut App, title: impl Into<SharedString>, desc: impl Into<SharedString>) {
-    let (t, d) = (title.into(), desc.into());
-    window.open_alert_dialog(cx, move |a, _, _| a.title(t.clone()).description(d.clone()));
+    let (t, d): (SharedString, SharedString) = (title.into(), desc.into());
+    // Later, not now: called from a dialog's OK button, that dialog would close this one instead of itself.
+    window.defer(cx, move |window, cx| {
+        window.open_alert_dialog(cx, move |a, _, _| a.title(t.clone()).description(d.clone()));
+    });
 }
 
 fn theme_file() -> PathBuf {
@@ -824,14 +827,33 @@ impl CharonApp {
             return;
         }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-        self.measure_one(&path);
-        self.confirm_move(Item { name, path, kind: ItemKind::Program, pending_update: false }, window, cx);
+        // Measured off the UI thread: a folder with a million files takes a while.
+        cx.spawn_in(window, async move |this, cx| {
+            let p = path.clone();
+            let bytes = cx.background_executor().spawn(async move { tree_stats_lossy(&p).bytes }).await;
+            let _ = this.update_in(cx, |app, window, cx| {
+                app.shared.lock().unwrap().sizes.insert(path.clone(), Some(bytes));
+                app.confirm_move(Item { name, path, kind: ItemKind::Program, pending_update: false }, window, cx);
+            });
+        })
+        .detach();
     }
 
-    /// Measures one folder's size for the confirm dialog (blocking, lenient).
-    fn measure_one(&mut self, path: &Path) {
-        let bytes = tree_stats_lossy(path).bytes;
-        self.shared.lock().unwrap().sizes.insert(path.to_path_buf(), Some(bytes));
+    /// Recycles off the UI thread (big folders take a while), then runs `done` if it worked.
+    pub(crate) fn recycle_then(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>, done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
+        window.push_notification(gpui_kit::component::notification::Notification::info("Moving to the Recycle Bin…"), cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let r = cx.background_executor().spawn(async move { charon_core::uninstall::recycle(&paths) }).await;
+            let _ = this.update_in(cx, |app, window, cx| match r {
+                Ok(()) => {
+                    done(app, cx);
+                    toast(window, cx, "Moved to the Recycle Bin");
+                    cx.notify();
+                }
+                Err(e) => alert(window, cx, "Not deleted", format!("{e:#}")),
+            });
+        })
+        .detach();
     }
 
     fn row(&self, icon: IconName, title: String, subtitle: String, right: String, action: impl IntoElement, cx: &mut Context<Self>) -> Div {

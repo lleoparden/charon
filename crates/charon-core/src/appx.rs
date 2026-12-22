@@ -80,6 +80,7 @@ pub fn list() -> Result<Vec<StoreApp>> {
     let text = String::from_utf8_lossy(&out.stdout);
     let text = text.trim();
     if text.is_empty() {
+        anyhow::ensure!(out.status.success(), "Windows PowerShell failed: {}", String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("").trim());
         return Ok(Vec::new());
     }
     // One package comes back as an object, several as an array.

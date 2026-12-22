@@ -29,7 +29,7 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 /// Uses Windows' own curl.exe, so Charon needs no HTTP library.
 fn curl(args: &[&str]) -> Result<Vec<u8>> {
     let out = crate::tool("curl.exe")
-        .args(["-sSLf", "--max-time", "300", "-A", "Charon-updater"])
+        .args(["-sSLf", "--connect-timeout", "20", "--speed-limit", "1000", "--speed-time", "30", "-A", "Charon-updater"])
         .args(args)
         .creation_flags(NO_WINDOW)
         .output()

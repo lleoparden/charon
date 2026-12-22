@@ -380,6 +380,13 @@ pub fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// A cloud file (OneDrive...) that isn't on this PC: it takes no space, and reading it downloads it.
+pub fn is_online_only(m: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    // OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS
+    m.file_attributes() & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+}
+
 /// Case-insensitive "is `inner` inside (or equal to) `outer`".
 pub fn is_within(inner: &Path, outer: &Path) -> bool {
     let i = inner.to_string_lossy().replace('/', "\\").to_lowercase();

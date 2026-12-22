@@ -83,7 +83,7 @@ impl CharonApp {
             let plural = |n: u64, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
             let mut body = format!("Freed {} ({}).", fmt_size(freed), plural(files, "file", "files"));
             if skipped > 0 {
-                body.push_str(&format!(" {} in use or too new, so kept.", plural(skipped, "file was", "files were")));
+                body.push_str(&format!(" {} in use, too new or too big for the Recycle Bin, so kept.", plural(skipped, "file was", "files were")));
             }
             Ok(Done { title: "Cleanup done".into(), body })
         });

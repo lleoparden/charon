@@ -85,27 +85,26 @@ impl CharonApp {
             return;
         }
         let bytes: u64 = chosen.iter().map(|c| c.1).sum();
-        let title: SharedString = format!("Move {} copies to the Recycle Bin?", chosen.len()).into();
+        let title: SharedString = if chosen.len() == 1 { "Move 1 copy to the Recycle Bin?".into() } else { format!("Move {} copies to the Recycle Bin?", chosen.len()).into() };
         let desc: SharedString = format!("{} of duplicate files go to the Recycle Bin, so you can restore them. One copy of each file stays where it is.", fmt_size(bytes)).into();
         let entity = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |a, _, _| {
             let (entity, chosen) = (entity.clone(), chosen.clone());
             a.title(title.clone()).description(desc.clone()).ok_text("Move to Recycle Bin").show_cancel(true).on_ok(move |_, window, cx| {
                 let paths: Vec<PathBuf> = chosen.iter().map(|c| c.0.clone()).collect();
-                match charon_core::uninstall::recycle(&paths) {
-                    Ok(()) => {
-                        let _ = entity.update(cx, |this, cx| {
-                            for (g, on) in &mut this.dupes.groups {
-                                let keep: Vec<(PathBuf, bool)> = g.files.drain(..).zip(on.drain(..)).filter(|(_, o)| !o).collect();
-                                g.files = keep.iter().map(|k| k.0.clone()).collect();
-                                *on = vec![false; g.files.len()];
-                            }
-                            this.dupes.groups.retain(|(g, _)| g.files.len() > 1);
-                            cx.notify();
-                        });
+                let _ = entity.update(cx, |this, cx| {
+                    if let Err(e) = charon_core::dupes::check_kept(&this.dupes.groups) {
+                        alert(window, cx, "Not deleted", format!("{e:#}"));
+                        return;
                     }
-                    Err(e) => alert(window, cx, "Couldn't delete them", format!("{e:#}")),
-                }
+                    this.recycle_then(paths.clone(), window, cx, move |this, _| {
+                        for (g, on) in &mut this.dupes.groups {
+                            g.files.retain(|f| !paths.contains(f));
+                            *on = vec![false; g.files.len()];
+                        }
+                        this.dupes.groups.retain(|(g, _)| g.files.len() > 1);
+                    });
+                });
                 true
             })
         });

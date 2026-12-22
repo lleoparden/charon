@@ -115,6 +115,24 @@ impl Scan {
     }
 }
 
+/// Folders that look like any other but hold Windows, someone's profile, or what Charon moved.
+fn off_limits(path: &Path, name: &str) -> bool {
+    use crate::fsutil::is_within;
+    let env = |v: &str| std::env::var_os(v).map(PathBuf::from);
+    let child_of = |v: &str| env(v).is_some_and(|d| path.parent().is_some_and(|p| is_within(p, &d) && is_within(&d, p)));
+    let inside = |v: &str, sub: &str| env(v).is_some_and(|d| is_within(path, &d.join(sub)));
+    let mut parts = path.components().skip(2).map(|c| c.as_os_str().to_string_lossy().to_lowercase());
+    match parts.next().as_deref() {
+        Some("charon") => return true,                               // X:\Charon: the Moved page handles these
+        Some("users") if path.components().count() == 4 => return true, // a whole profile
+        _ => {}
+    }
+    (["ProgramFiles", "ProgramFiles(x86)"].iter().any(|v| child_of(v)) && crate::scan::is_blocked(name))
+        || inside("ProgramFiles", "WindowsApps")
+        || ["Microsoft", "Package Cache", "Charon"].iter().any(|s| inside("ProgramData", s))
+        || (["APPDATA", "LOCALAPPDATA"].iter().any(|v| child_of(v)) && ["microsoft", "packages"].contains(&name))
+}
+
 /// Whether the analyzer may offer to recycle `path`: never Windows' own places,
 /// shared folders, anything directly in a drive root, or `$`-system folders.
 pub fn can_delete(path: &Path) -> bool {
@@ -124,7 +142,7 @@ pub fn can_delete(path: &Path) -> bool {
     let dollar = path.components().any(|c| c.as_os_str().to_string_lossy().starts_with('$'));
     // In a drive root only real folders; anything unreadable (pagefile.sys, ...) counts as not one.
     let is_dir = fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
-    crate::uninstall::is_safe_path(path) && !dollar && !SYSTEM.contains(&name.as_str()) && !(in_root && !is_dir) && !name.is_empty()
+    crate::uninstall::is_safe_path(path) && !off_limits(path, &name) && !dollar && !SYSTEM.contains(&name.as_str()) && !(in_root && !is_dir) && !name.is_empty()
 }
 
 #[derive(Default)]
@@ -174,7 +192,7 @@ fn walk(dir: &Path, name: String, ctx: &Ctx) -> Tmp {
             continue;
         }
         // On Windows this comes from the directory listing itself: no extra disk access.
-        let len = e.metadata().map(|m| m.len()).unwrap_or(0);
+        let len = e.metadata().map(|m| if crate::fsutil::is_online_only(&m) { 0 } else { m.len() }).unwrap_or(0);
         t.files += 1;
         t.own_bytes += len;
         let path = e.path();
@@ -509,5 +527,33 @@ mod tests {
         }
         assert_eq!(rects[4], (0.0, 0.0, 0.0, 0.0));
         assert!(treemap(&[], 10.0, 10.0).is_empty());
+    }
+
+    #[test]
+    fn windows_other_people_and_moved_programs_are_off_limits() {
+        let env = |v: &str| std::env::var(v).unwrap();
+        let (pf, pd, l, r) = (env("ProgramFiles"), env("ProgramData"), env("LOCALAPPDATA"), env("APPDATA"));
+        for p in [
+            r"C:\Users\Default".to_string(), r"C:\Users\SomeoneElse".into(), r"E:\Charon".into(), r"E:\Charon\Program Files\Foo".into(),
+            format!(r"{pd}\Microsoft"), format!(r"{pd}\Microsoft\Windows"), format!(r"{pd}\Package Cache"), format!(r"{pd}\Charon"),
+            format!(r"{pf}\WindowsApps"), format!(r"{pf}\WindowsApps\SomeApp"), format!(r"{pf}\Common Files"), format!(r"{pf}\Windows Defender"),
+            format!(r"{l}\Microsoft"), format!(r"{l}\Packages"), format!(r"{r}\Microsoft"),
+        ] {
+            assert!(!can_delete(Path::new(&p)), "{p}");
+        }
+        for p in [format!(r"{pf}\SomeApp"), format!(r"{pd}\SomeApp"), format!(r"{l}\SomeApp\Cache"), format!(r"{l}\Microsoft\SomeApp"), r"E:\Games\Foo".into()] {
+            assert!(can_delete(Path::new(&p)), "{p} is fine to delete");
+        }
+    }
+
+    #[test]
+    fn online_only_files_take_no_space() {
+        let t = tempfile::tempdir().unwrap();
+        for n in ["here.bin", "cloud.bin"] {
+            fs::write(t.path().join(n), vec![0u8; 5000]).unwrap();
+        }
+        assert!(crate::tool("attrib").arg("+O").arg(t.path().join("cloud.bin")).status().unwrap().success());
+        let s = scan(t.path(), &ScanProgress::default(), &AtomicBool::new(false));
+        assert_eq!(s.nodes[0].size, 5000);
     }
 }

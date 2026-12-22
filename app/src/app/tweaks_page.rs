@@ -169,9 +169,9 @@ impl CharonApp {
         let entity = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |a, _, _| {
             let entity = entity.clone();
-            a.title("Turn all tweaks off?").description("Every tweak that's on goes back to Windows' normal setting.").ok_text("Turn all off").show_cancel(true).on_ok(move |_, _, cx| {
+            a.title("Turn all tweaks off?").description("Every tweak that's on goes back to Windows' normal setting. Game Mode stays on, as Windows has it.").ok_text("Turn all off").show_cancel(true).on_ok(move |_, _, cx| {
                 let _ = entity.update(cx, |this, cx| {
-                    let errors: Vec<String> = this.tweaks.list.iter().filter(|(_, on)| *on).filter_map(|(t, _)| t.set(false).err().map(|e| format!("{}: {e:#}", t.name))).collect();
+                    let errors: Vec<String> = this.tweaks.list.iter().filter(|(t, on)| *on && !t.on_by_default()).filter_map(|(t, _)| t.set(false).err().map(|e| format!("{}: {e:#}", t.name))).collect();
                     this.tweaks.restart_hint |= this.tweaks.list.iter().any(|(t, on)| *on && t.needs_explorer_restart);
                     this.tweaks.error = (!errors.is_empty()).then(|| errors.join("\n"));
                     this.load_tweaks();

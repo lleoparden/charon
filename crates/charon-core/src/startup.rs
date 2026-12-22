@@ -140,6 +140,7 @@ pub fn logon_tasks() -> Result<Vec<LogonTask>> {
     let text = String::from_utf8_lossy(&out.stdout);
     let text = text.trim();
     if text.is_empty() {
+        anyhow::ensure!(out.status.success(), "Windows PowerShell failed: {}", String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("").trim());
         return Ok(Vec::new());
     }
     let raw: Vec<RawTask> = if text.starts_with('[') { serde_json::from_str(text)? } else { vec![serde_json::from_str(text)?] };

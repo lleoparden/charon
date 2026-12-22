@@ -62,7 +62,12 @@ fn matches(set: &RegSet, want: &Val) -> bool {
 
 impl Tweak {
     pub fn is_on(&self) -> bool {
-        self.sets.iter().all(|s| matches(s, &s.on))
+        self.sets.iter().all(|s| matches(s, &s.on) || (self.on_by_default() && matches(s, &Val::Absent)))
+    }
+
+    /// On in a fresh Windows, so "Turn all off" (back to normal) leaves it on.
+    pub fn on_by_default(&self) -> bool {
+        self.id == "game-mode"
     }
 
     pub fn set(&self, on: bool) -> Result<()> {
@@ -135,8 +140,8 @@ pub fn all() -> Vec<Tweak> {
             id: "start-ads",
             group: "Ads and suggestions",
             name: "No suggestions in Start",
-            about: "Stops Windows from suggesting apps to install in Start and Settings.",
-            sets: vec![dw(CDM, "SubscribedContent-338388Enabled", 0, 1), dw(CDM, "SystemPaneSuggestionsEnabled", 0, 1), dw(CDM, "SubscribedContent-338393Enabled", 0, 1), dw(CDM, "SubscribedContent-353694Enabled", 0, 1)],
+            about: "Stops Windows from suggesting apps to install in Start.",
+            sets: vec![dw(CDM, "SubscribedContent-338388Enabled", 0, 1), dw(CDM, "SystemPaneSuggestionsEnabled", 0, 1)],
             needs_explorer_restart: false,
         },
         Tweak {
@@ -394,5 +399,17 @@ mod tests {
         assert_eq!(p[1].name, "Höchstleistung");
         assert!(set_power_plan("bad id").is_err());
         assert!(!power_plans().is_empty(), "this PC has power plans");
+    }
+
+    #[test]
+    fn no_two_tweaks_share_a_setting() {
+        let mut seen = std::collections::HashMap::new();
+        for t in all() {
+            for s in &t.sets {
+                if let Some(other) = seen.insert((s.key.display().to_lowercase(), s.name.to_lowercase()), t.id) {
+                    panic!("{} and {other} both change {}\\{}: switching one flips half of the other", t.id, s.key.display(), s.name);
+                }
+            }
+        }
     }
 }

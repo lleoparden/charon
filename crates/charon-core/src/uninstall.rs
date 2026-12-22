@@ -366,12 +366,57 @@ fn is_safe_key(k: &RegPath) -> bool {
 
 // ---------- removing ----------
 
-/// Moves files/folders to the Recycle Bin (one undoable shell operation).
+/// How many bytes `letter`'s Recycle Bin holds: 0 if deleting there is for good, None if unknown.
+fn bin_limit(letter: char) -> Option<u64> {
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumeNameForVolumeMountPointW};
+    let root: Vec<u16> = format!("{letter}:\\").encode_utf16().chain([0]).collect();
+    let mut buf = [0u16; 64];
+    // SAFETY: `root` is NUL-terminated and the buffer's true length is passed.
+    unsafe {
+        if GetDriveTypeW(root.as_ptr()) != 3 {
+            return Some(0); // USB sticks and network drives have no Recycle Bin
+        }
+        if GetVolumeNameForVolumeMountPointW(root.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) == 0 {
+            return None;
+        }
+    }
+    let name = String::from_utf16_lossy(&buf);
+    let guid = &name[name.find('{')?..=name.find('}')?];
+    let k = RegPath::new(Hive::Hkcu, format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{guid}")).open()?;
+    if k.get_value::<u32, _>("NukeOnDelete").unwrap_or(0) == 1 {
+        return Some(0);
+    }
+    k.get_value::<u32, _>("MaxCapacity").ok().map(|mb| mb as u64 * 1024 * 1024)
+}
+
+/// Windows drops what doesn't fit in the Recycle Bin for good, and Charon promises a way back.
+fn check_fits(items: &[(char, u64)], limit: impl Fn(char) -> Option<u64>) -> Result<()> {
+    let mut per_drive = std::collections::BTreeMap::new();
+    for (l, b) in items {
+        *per_drive.entry(*l).or_insert(0u64) += b;
+    }
+    let gb = |b: u64| format!("{:.1} GB", b as f64 / (1u64 << 30) as f64);
+    for (l, bytes) in per_drive {
+        match limit(l) {
+            Some(0) => bail!("{l}: has no Recycle Bin (or it's turned off), so this couldn't be undone. Nothing was deleted. Delete it in Explorer if you're sure."),
+            Some(max) if bytes > max => bail!("That's {}, but {l}:'s Recycle Bin holds only {}, so it couldn't be restored. Nothing was deleted. Pick less at once, or delete it in Explorer if you're sure.", gb(bytes), gb(max)),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Moves files/folders to the Recycle Bin (one undoable shell operation). Refuses what the bin can't hold.
 pub fn recycle(paths: &[PathBuf]) -> Result<()> {
     use windows_sys::Win32::UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW};
     if paths.is_empty() {
         return Ok(());
     }
+    let sizes: Vec<(char, u64)> = paths
+        .iter()
+        .filter_map(|p| Some((crate::drives::letter_of(p)?, fs::symlink_metadata(p).map(|m| if m.is_dir() { tree_stats_lossy(p).bytes } else { m.len() }).unwrap_or(0))))
+        .collect();
+    check_fits(&sizes, bin_limit)?;
     let mut from: Vec<u16> = Vec::new();
     for p in paths {
         from.extend(p.as_os_str().encode_wide());
@@ -609,5 +654,18 @@ mod tests {
         let a = app("Charon Dummy Game", "X", Some(games.clone()), RegPath::new(Hive::Hkcu, "Software\\a"));
         let roots = Roots { folders: vec![t.path().to_path_buf()], start_menu: vec![], registry: vec![] };
         assert!(find_leftovers(&a, &roots, false, &[]).is_empty(), "would delete the whole Games folder");
+    }
+
+    #[test]
+    fn refuses_what_the_recycle_bin_would_lose() {
+        const GB: u64 = 1 << 30;
+        let limit = |l| match l { 'C' => Some(25 * GB), 'U' => Some(0), _ => None };
+        assert!(check_fits(&[('C', 10 * GB), ('C', 10 * GB), ('E', 90 * GB)], limit).is_ok());
+        assert!(check_fits(&[('C', 90 * GB)], limit).is_err());
+        assert!(check_fits(&[('C', 15 * GB), ('C', 15 * GB)], limit).is_err(), "together they push each other out");
+        assert!(check_fits(&[('U', 1)], limit).is_err(), "a USB stick has no bin");
+        if let Some(b) = bin_limit('C') {
+            assert!(b == 0 || b > 100 << 20, "{b}");
+        }
     }
 }

@@ -53,7 +53,7 @@ fn walk(dir: &Path, min: u64, out: &Mutex<Vec<(u64, PathBuf)>>, p: &DupProgress,
                 subdirs.push(e.path());
             }
         } else if let Ok(m) = e.metadata() {
-            if m.len() >= min {
+            if m.len() >= min && !crate::fsutil::is_online_only(&m) {
                 mine.push((m.len(), e.path()));
             }
         }
@@ -119,6 +119,16 @@ fn refine(groups: Vec<Vec<PathBuf>>, limit: Option<usize>, p: &DupProgress, canc
         .collect()
 }
 
+/// Before recycling the ticked copies: every group must still have an unticked one on disk,
+/// since files can change between the search and the click.
+pub fn check_kept(groups: &[(Group, Vec<bool>)]) -> anyhow::Result<()> {
+    for (g, ticked) in groups.iter().filter(|(_, t)| t.contains(&true)) {
+        let kept = g.files.iter().zip(ticked).any(|(f, t)| !t && fs::metadata(f).is_ok_and(|m| m.len() == g.size));
+        anyhow::ensure!(kept, "The copy of {} you're keeping has changed or is gone. Search again first. Nothing was deleted.", g.files[0].display());
+    }
+    Ok(())
+}
+
 /// Finds duplicate files of at least `min_size` bytes under `root`, most wasted space first.
 pub fn find(root: &Path, min_size: u64, p: &DupProgress, cancel: &AtomicBool) -> Vec<Group> {
     let all = Mutex::new(Vec::new());
@@ -164,5 +174,27 @@ mod tests {
         assert_eq!(g[0].files.len(), 3, "the hard link and node_modules don't count: {:#?}", g[0].files);
         assert_eq!(g[0].wasted(), 400_000);
         assert!(!g[0].files.iter().any(|f| f.ends_with("almost.jpg")));
+    }
+
+    /// Reading an online-only OneDrive file downloads it: comparing them would fill the disk.
+    #[test]
+    fn online_only_files_are_left_alone() {
+        let t = tempfile::tempdir().unwrap();
+        for n in ["a", "b"] {
+            fs::write(t.path().join(n), vec![7u8; 5000]).unwrap();
+            assert!(crate::tool("attrib").arg("+O").arg(t.path().join(n)).status().unwrap().success());
+        }
+        assert!(find(t.path(), 1, &DupProgress::default(), &AtomicBool::new(false)).is_empty());
+    }
+
+    #[test]
+    fn the_kept_copy_must_still_be_there() {
+        let t = tempfile::tempdir().unwrap();
+        let files: Vec<PathBuf> = ["a", "b"].iter().map(|n| t.path().join(n)).collect();
+        files.iter().for_each(|f| fs::write(f, b"same").unwrap());
+        let g = [(Group { size: 4, files: files.clone() }, vec![true, false])];
+        assert!(check_kept(&g).is_ok());
+        fs::remove_file(&files[1]).unwrap();
+        assert!(check_kept(&g).is_err(), "would delete the last copy");
     }
 }

@@ -71,7 +71,7 @@ pub fn installed() -> Result<Vec<&'static str>> {
         .creation_flags(NO_WINDOW)
         .output()
         .context("winget isn't available. Install \"App Installer\" from the Microsoft Store.")?;
-    Ok(installed_in(&String::from_utf8_lossy(&out.stdout)))
+    Ok(installed_in(&crate::updates::answer(out.status.success(), out.status.code(), &out.stdout)?))
 }
 
 // shortcut: ids winget cuts with "…" in narrow tables aren't seen as installed; then winget just says "already installed".
@@ -99,7 +99,7 @@ pub fn search(query: &str) -> Result<Vec<Found>> {
         .creation_flags(NO_WINDOW)
         .output()
         .context("winget isn't available. Install \"App Installer\" from the Microsoft Store.")?;
-    Ok(parse_search(&String::from_utf8_lossy(&out.stdout)))
+    Ok(parse_search(&crate::updates::answer(out.status.success(), out.status.code(), &out.stdout)?))
 }
 
 fn parse_search(out: &str) -> Vec<Found> {
