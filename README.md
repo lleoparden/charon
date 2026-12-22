@@ -43,9 +43,16 @@ page, Ctrl+1 to Ctrl+9 switch pages. Charon updates itself.
 
 ## Use it
 
-Download `charon.exe` from [Releases](https://github.com/lleoparden/charon/releases/latest)
-and run it. Windows asks for admin rights, which Charon needs to change Program Files. Each
-release lists the SHA-256 of the exe.
+Download [charon-setup.exe](https://github.com/lleoparden/charon/releases/latest/download/charon-setup.exe)
+and run it. Charon is then in the Start menu: press Start and type "charon". Windows asks for admin
+rights, which Charon needs to change Program Files.
+
+It updates itself: once a day it looks for a new version, checks it against the release's SHA-256,
+and uses it from the next start. Settings can turn that off. Uninstalling keeps your moved programs
+working, and the record of them in `%ProgramData%\Charon`.
+
+Prefer no installer? Each [release](https://github.com/lleoparden/charon/releases/latest) also has a
+plain `charon.exe`, and lists the SHA-256 of both.
 
 ## Safety
 
@@ -67,6 +74,7 @@ release lists the SHA-256 of the exe.
 ```powershell
 cargo build --release          # target\release\charon.exe
 cargo test --workspace         # engine and UI helper tests
+iscc /DAppVersion=<version> installer\charon.iss   # the setup (Inno Setup 6)
 ```
 
 Needs Rust 1.100+ and the MSVC build tools. The UI uses [GPUI Kit](https://gpui-kit.com), the

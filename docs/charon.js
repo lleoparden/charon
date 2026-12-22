@@ -198,7 +198,7 @@ const root = document.documentElement, shot = id => `app/${id}${root.dataset.mod
 // ---------- check a download ----------
 {
   const drop = $('#drop'), file = $('#file'), say = h => $('.drop__say', drop).innerHTML = h, code = $('.drop__hash', drop);
-  const latest = fetch('https://api.github.com/repos/lleoparden/charon/releases/latest').then(r => r.ok ? r.json() : Promise.reject()).then(d => ({ tag: d.tag_name, sha: /SHA-256:\s*([0-9a-f]{64})/i.exec(d.body)?.[1].toLowerCase() }));
+  const latest = fetch('https://api.github.com/repos/lleoparden/charon/releases/latest').then(r => r.ok ? r.json() : Promise.reject()).then(d => ({ tag: d.tag_name, shas: d.assets.map(a => a.digest?.replace('sha256:', '')).filter(Boolean) }));
   latest.then(l => $('#ver').textContent = ' ' + l.tag.replace(/^v/, ''), () => {});
   async function check(f) {
     if (!f) return; drop.classList.remove('good', 'bad'); code.textContent = '';
@@ -207,8 +207,8 @@ const root = document.documentElement, shot = id => `app/${id}${root.dataset.mod
     const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await f.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
     code.textContent = sha;
     const l = await latest.catch(() => null);
-    if (!l?.sha) return say("GitHub didn't answer. Compare this SHA-256 with the release page yourself:");
-    const ok = sha === l.sha; drop.classList.add(ok ? 'good' : 'bad');
+    if (!l?.shas.length) return say("GitHub didn't answer. Compare this SHA-256 with the release page yourself:");
+    const ok = l.shas.includes(sha); drop.classList.add(ok ? 'good' : 'bad');
     say(ok ? `It matches Charon ${l.tag.replace(/^v/, '')}. This is the real file.` : `This isn't Charon ${l.tag.replace(/^v/, '')}. An older version won't match either.`);
   }
   file.onchange = () => check(file.files[0]);
