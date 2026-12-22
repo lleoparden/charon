@@ -3,7 +3,6 @@
 use anyhow::{Context, Result};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
-use std::process::Command;
 
 pub const ALGOS: [&str; 4] = ["MD5", "SHA1", "SHA256", "SHA512"];
 
@@ -11,7 +10,17 @@ pub const ALGOS: [&str; 4] = ["MD5", "SHA1", "SHA256", "SHA512"];
 pub fn digest(path: &Path, algo: &str) -> Result<String> {
     anyhow::ensure!(ALGOS.contains(&algo), "Unknown hash: {algo}");
     anyhow::ensure!(path.is_file(), "Not a file: {}", path.display());
-    let out = Command::new("certutil").arg("-hashfile").arg(path).arg(algo).creation_flags(0x0800_0000).output().context("certutil is missing")?;
+    if path.metadata()?.len() == 0 {
+        // certutil refuses empty files; their digests never change.
+        return Ok(match algo {
+            "MD5" => "d41d8cd98f00b204e9800998ecf8427e",
+            "SHA1" => "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+            "SHA256" => "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            _ => "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+        }
+        .into());
+    }
+    let out = crate::tool("certutil").arg("-hashfile").arg(path).arg(algo).creation_flags(0x0800_0000).output().context("certutil is missing")?;
     parse(&String::from_utf8_lossy(&out.stdout)).with_context(|| format!("Couldn't hash {}", path.display()))
 }
 
@@ -45,5 +54,7 @@ mod tests {
         assert_eq!(matches(&all, "A999 3E36 4706816ABA3E25717850C26C9CD0D89D"), Some("SHA1"));
         assert_eq!(matches(&all, "nope"), None);
         assert!(digest(d.path(), "MD5").is_err());
+        std::fs::write(&f, "").unwrap();
+        assert_eq!(digest(&f, "MD5").unwrap(), "d41d8cd98f00b204e9800998ecf8427e", "an empty file has a checksum too");
     }
 }

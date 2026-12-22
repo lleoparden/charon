@@ -148,7 +148,9 @@ pub fn run_uninstaller(app: &InstalledApp) -> Result<std::process::Child> {
     } else {
         split_command(app.uninstall.as_deref().unwrap_or_default()).context("This program has no uninstaller command")?
     };
-    std::process::Command::new(&exe).raw_arg(&args).spawn().with_context(|| format!("Could not start {exe}"))
+    // "MsiExec.exe /X..." and the like: Windows' own tool, never a file beside Charon.
+    let program = if exe.contains(['\\', '/']) { PathBuf::from(&exe) } else { crate::tool_path(&exe) };
+    std::process::Command::new(program).raw_arg(&args).spawn().with_context(|| format!("Could not start {exe}"))
 }
 
 // ---------- leftovers ----------
@@ -216,6 +218,7 @@ const GENERIC: &[&str] = &[
     "apps", "cache", "data", "update", "updater", "crashpad", "crashdumps", "classes", "policies", "wow6432node", "clients", "system",
     "drivers", "logs", "users", "public", "default", "settings", "config", "local", "roaming", "locallow", "mozilla", "apple", "adobe",
     "oracle", "java", "python", "nodejs", "npm", "git", "steam", "epicgames", "unity", "dotnet", "regedit", "odbc", "khronos", "realtek",
+    "games", "game", "software", "bin", "app", "application", "applications", "client", "launcher", "install", "tools", "x64", "x86", "win64",
 ];
 
 /// The names a program's folders and keys usually use.
@@ -259,7 +262,9 @@ pub fn find_leftovers(app: &InstalledApp, roots: &Roots, include_entry: bool, ot
     let holds_other = |p: &Path| {
         others.iter().filter(|o| o.key != app.key).filter_map(|o| o.location.as_deref()).any(|loc| crate::fsutil::is_within(loc, p))
     };
-    let names = candidates(app);
+    // A name another installed program also uses (Blender 4.1 and 4.2 both keep "Blender") stays.
+    let taken: HashSet<String> = others.iter().filter(|o| o.key != app.key).flat_map(candidates).collect();
+    let names: HashSet<String> = candidates(app).into_iter().filter(|n| !taken.contains(n)).collect();
     let publisher = publisher_name(app);
     let matches = |n: &str| names.contains(&norm(n));
     let mut out: Vec<Leftover> = Vec::new();
@@ -270,7 +275,9 @@ pub fn find_leftovers(app: &InstalledApp, roots: &Roots, include_entry: bool, ot
         }
     };
     if let Some(loc) = &app.location {
-        if is_real_dir(loc) && is_safe_path(loc) {
+        // Some installers record the shared folder they were put in ("D:\Games"), not their own.
+        let shared = loc.file_name().is_none_or(|n| GENERIC.contains(&norm(&n.to_string_lossy()).as_str()));
+        if is_real_dir(loc) && is_safe_path(loc) && !shared {
             add_folder(loc.clone(), "Install folder".into(), &mut out);
         }
     }
@@ -398,7 +405,7 @@ pub fn backup_and_delete_key(key: &RegPath, backup_dir: &Path) -> Result<PathBuf
     fs::create_dir_all(backup_dir)?;
     let leaf = key.path.rsplit('\\').next().unwrap_or("key");
     let file = backup_dir.join(format!("{}-{}.reg", crate::store::now_secs(), norm(leaf)));
-    let status = std::process::Command::new("reg.exe")
+    let status = crate::tool("reg.exe")
         .args(["export", &key.display(), &file.to_string_lossy(), "/y"])
         .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
         .status()
@@ -580,5 +587,27 @@ mod tests {
         assert!(hkcu.open_subkey(&base).is_ok(), "a key that still holds others stays");
         hkcu.delete_subkey_all(&base).unwrap();
         let _ = KEY_ALL_ACCESS;
+    }
+
+    #[test]
+    fn leftovers_skip_what_another_version_still_uses() {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir_all(t.path().join("Charonblend")).unwrap();
+        let roots = Roots { folders: vec![t.path().to_path_buf()], start_menu: vec![], registry: vec![] };
+        let old = app("Charonblend 4.1", "X", None, RegPath::new(Hive::Hkcu, "Software\\a"));
+        let new = app("Charonblend 4.2", "X", None, RegPath::new(Hive::Hkcu, "Software\\b"));
+        assert_eq!(find_leftovers(&old, &roots, false, &[]).len(), 1);
+        assert!(find_leftovers(&old, &roots, false, &[new]).is_empty(), "would delete the settings of the version that stays");
+    }
+
+    /// Some installers record the shared folder they were put in, not their own.
+    #[test]
+    fn a_shared_install_location_is_never_a_leftover() {
+        let t = tempfile::tempdir().unwrap();
+        let games = t.path().join("Games");
+        fs::create_dir_all(games.join("Someone else's game")).unwrap();
+        let a = app("Charon Dummy Game", "X", Some(games.clone()), RegPath::new(Hive::Hkcu, "Software\\a"));
+        let roots = Roots { folders: vec![t.path().to_path_buf()], start_menu: vec![], registry: vec![] };
+        assert!(find_leftovers(&a, &roots, false, &[]).is_empty(), "would delete the whole Games folder");
     }
 }

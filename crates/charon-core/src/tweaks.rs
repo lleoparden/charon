@@ -313,9 +313,9 @@ pub fn test_tweaks(base: &str) -> Vec<Tweak> {
 
 /// Restarts Explorer so taskbar/menu changes show (open windows close).
 pub fn restart_explorer() -> Result<()> {
-    std::process::Command::new("taskkill").args(["/f", "/im", "explorer.exe"]).creation_flags(0x0800_0000).status()?;
+    crate::tool("taskkill").args(["/f", "/im", "explorer.exe"]).creation_flags(0x0800_0000).status()?;
     std::thread::sleep(std::time::Duration::from_millis(800));
-    std::process::Command::new("explorer.exe").spawn()?;
+    crate::tool("explorer.exe").spawn()?;
     Ok(())
 }
 
@@ -341,14 +341,14 @@ pub fn parse_plans(out: &str) -> Vec<PowerPlan> {
 }
 
 pub fn power_plans() -> Vec<PowerPlan> {
-    std::process::Command::new("powercfg").arg("/list").creation_flags(0x0800_0000).output().map(|o| parse_plans(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
+    crate::tool("powercfg").arg("/list").creation_flags(0x0800_0000).output().map(|o| parse_plans(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
 }
 
 pub fn set_power_plan(guid: &str) -> Result<()> {
     if guid.len() != 36 || !guid.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
         bail!("Not a power plan id: {guid}");
     }
-    let ok = std::process::Command::new("powercfg").args(["/setactive", guid]).creation_flags(0x0800_0000).status()?.success();
+    let ok = crate::tool("powercfg").args(["/setactive", guid]).creation_flags(0x0800_0000).status()?.success();
     if !ok {
         bail!("Windows didn't switch the power plan.");
     }

@@ -492,7 +492,7 @@ mod tests {
             assert!(!can_delete(Path::new(p)), "{p}");
         }
         assert!(!can_delete(Path::new(r"C:\pagefile.sys")), "files in a drive root");
-        assert!(can_delete(Path::new(r"C:\CharonTest")));
+        assert!(can_delete(tempfile::tempdir().unwrap().path()));
         assert!(can_delete(&PathBuf::from(std::env::var("LOCALAPPDATA").unwrap()).join("SomeApp")));
     }
 

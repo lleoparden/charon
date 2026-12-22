@@ -1,4 +1,4 @@
-﻿//! The Charon window: sidebar, lists, drive picker, progress and dialogs.
+//! The Charon window: sidebar, lists, drive picker, progress and dialogs.
 //! All moving happens on a worker thread; a short ticker repaints progress.
 
 use charon_core::drives::{self, Drive};
@@ -101,15 +101,20 @@ fn progress_line(pct: f32, elapsed: u64) -> String {
     t
 }
 
+fn share(done: u64, total: u64) -> f32 {
+    if total == 0 { 100. } else { (done.min(total) as f64 * 100. / total as f64) as f32 }
+}
+
 fn phase_report(p: Phase) -> (f32, String, bool) {
     match p {
         Phase::Checking => (0., "Checking…".into(), true),
+        // Copying and comparing share one bar, so it never jumps back and the time left stays sane.
         Phase::Copying { done, total } => (
-            if total == 0 { 100. } else { (done.min(total) as f64 * 100. / total as f64) as f32 },
+            share(done, total) * 0.6,
             format!("Copying {} of {}", fmt_size(done.min(total)), fmt_size(total)),
             true,
         ),
-        Phase::Verifying => (100., "Checking the copy…".into(), false),
+        Phase::Verifying { done, total } => (60. + share(done, total) * 0.4, format!("Comparing the copy with the original, byte for byte: {} of {}", fmt_size(done.min(total)), fmt_size(total)), true),
         Phase::Switching => (100., "Switching to the new place…".into(), false),
         Phase::Cleaning => (100., "Deleting the old copy…".into(), false),
     }
@@ -303,6 +308,23 @@ impl CharonApp {
             },
         };
         app.refresh();
+        let me = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            if !me.upgrade().is_some_and(|a| a.read(cx).busy()) {
+                return true;
+            }
+            window.open_alert_dialog(cx, |a, _, _| {
+                a.title("Charon is still working")
+                    .description("Closing now stops it halfway. An unfinished move is undone the next time Charon starts, and no files are lost. An uninstaller or installer that's running keeps going by itself.")
+                    .ok_text("Close anyway")
+                    .show_cancel(true)
+                    .on_ok(|_, _, cx| {
+                        cx.quit();
+                        true
+                    })
+            });
+            false
+        });
         app
     }
 
@@ -343,7 +365,7 @@ impl CharonApp {
         }
         if !notes.is_empty() {
             self.refresh();
-            alert(window, cx, "Charon fixed an unfinished move", notes.join("\n"));
+            alert(window, cx, "About an earlier move", notes.join("\n"));
         }
         let scanning = self.poll_scan() | self.poll_review() | self.poll_health() | self.poll_dupes();
         if dirty || finished || scanning || !notes.is_empty() {
@@ -941,7 +963,25 @@ impl CharonApp {
                     let rec = r.clone();
                     Button::new(SharedString::from(format!("forget-{}", r.source.display()))).small().ghost().label("Forget").on_click(cx.listener(move |this, _, window, cx| this.confirm_forget(rec.clone(), window, cx)))
                 });
-                let actions = h_flex().gap_2().children(fix).children(forget).when(!broken, |d| d.children(relocate).child(back));
+                let protect = (!needs_admin && mover::is_unprotected(r)).then(|| {
+                    let rec = r.clone();
+                    Button::new(SharedString::from(format!("protect-{}", r.source.display())))
+                        .small()
+                        .primary()
+                        .label("Protect")
+                        .icon(Icon::new(IconName::ShieldAlert))
+                        .tooltip("Any program can change these files. Give them the same protection as Program Files.")
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let rec = rec.clone();
+                            this.start_job(format!("Protecting {}", rec.name), "Couldn't protect it", cx, move |report, _| {
+                                report(-1., "Setting the same permissions as Program Files…".into(), false);
+                                mover::protect(&rec)?;
+                                Ok(Done { title: "Protected".into(), body: format!("Only admins can change {} now.", rec.name) })
+                            });
+                        }))
+                });
+                let actions = h_flex().gap_2().children(protect).children(fix).children(forget).when(!broken, |d| d.children(relocate).child(back));
                 // The real files are at the destination.
                 path_menu(self.row(icon, r.name.clone(), format!("{}  →  {}", r.source.display(), r.dest.display()), status, actions, cx), r.dest.clone())
             })
@@ -1097,12 +1137,12 @@ impl CharonApp {
                 let dir = self.store.path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
                 Button::new("open-records").small().outline().icon(Icon::new(IconName::FolderOpen)).label("Open Charon's records").on_click(move |_, _, _| {
                     let _ = std::fs::create_dir_all(&dir);
-                    let _ = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+                    let _ = charon_core::tool("explorer.exe").arg(&dir).spawn();
                 })
             }).child(Button::new("open-backups").small().outline().icon(Icon::new(IconName::FolderOpen)).label("Open registry backups").on_click(|_, _, _| {
                 let dir = charon_core::uninstall::backup_dir();
                 let _ = std::fs::create_dir_all(&dir);
-                let _ = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+                let _ = charon_core::tool("explorer.exe").arg(&dir).spawn();
             })))
     }
 }

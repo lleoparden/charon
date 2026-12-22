@@ -2,7 +2,6 @@
 
 use anyhow::{Context, Result, bail};
 use std::os::windows::process::CommandExt;
-use std::process::Command;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Update {
@@ -55,7 +54,7 @@ pub fn parse_upgrade_table(out: &str) -> Vec<Update> {
 
 /// Apps with a newer version, via `winget upgrade` (read-only).
 pub fn list() -> Result<Vec<Update>> {
-    let out = Command::new("winget")
+    let out = crate::tool("winget")
         .args(["upgrade", "--accept-source-agreements", "--disable-interactivity"])
         .creation_flags(NO_WINDOW)
         .output()
@@ -73,7 +72,7 @@ pub(crate) fn winget(args: &[&str], id: &str) -> Result<()> {
     if id.is_empty() || id.contains(' ') || id.starts_with('-') {
         bail!("Not a package id: {id}");
     }
-    let out = Command::new("winget")
+    let out = crate::tool("winget")
         .args(args)
         .args(["--accept-source-agreements", "--accept-package-agreements", "--disable-interactivity"])
         .creation_flags(NO_WINDOW)

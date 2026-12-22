@@ -1,10 +1,11 @@
 //! Moving a folder to another drive behind a junction, moving it back, and
 //! repairing a move that was cut off (crash, power loss).
 //!
-//! Data-safety rule: the original is only deleted after a verified copy exists
+//! Data-safety rule: the original is only deleted after a copy that was compared byte
+//! for byte exists, is written to disk,
 //! and the junction is in place. Every failure before that point undoes itself.
 
-use crate::fsutil::{copy_tree, delete_tree, tree_stats, verify_copy, with_suffix};
+use crate::fsutil::{copy_tree, create_parents, delete_tree, flush_drive, tree_stats, verify_copy, with_suffix};
 use crate::store::{ItemKind, MoveRecord, Op, OpKind, Store, now_secs};
 use crate::{busy, drives};
 use anyhow::{Context, Result, anyhow, bail};
@@ -21,7 +22,7 @@ const MARGIN: u64 = 256 * 1024 * 1024;
 pub enum Phase {
     Checking,
     Copying { done: u64, total: u64 },
-    Verifying,
+    Verifying { done: u64, total: u64 },
     Switching,
     Cleaning,
 }
@@ -89,6 +90,32 @@ fn drop_partial(partial: &Path) {
     }
 }
 
+/// Compares the copy with the original byte for byte, then makes sure it's really on the disk.
+fn check_copy(orig: &Path, copy: &Path, total: u64, progress: &mut dyn FnMut(Phase), cancel: &AtomicBool) -> Result<()> {
+    let mut done = 0u64;
+    progress(Phase::Verifying { done, total });
+    verify_copy(orig, copy, &mut |n| {
+        done += n;
+        progress(Phase::Verifying { done, total });
+    }, cancel)?;
+    progress(Phase::Switching);
+    flush_drive(copy);
+    Ok(())
+}
+
+/// The same check during a repair, without progress.
+fn same_files(a: &Path, b: &Path) -> bool {
+    verify_copy(a, b, &mut |_| {}, &AtomicBool::new(false)).is_ok()
+}
+
+/// A repair may only delete one copy while it can see the other.
+fn need_files(at: &Path, name: &str) -> Result<()> {
+    if !is_real_dir(at) {
+        bail!("{name} was being moved to {} when Charon stopped, and that place can't be reached. Connect the drive and restart Charon. Nothing was deleted.", at.display());
+    }
+    Ok(())
+}
+
 /// Moves `source` to `dest` and leaves a junction at `source`.
 pub fn move_out(
     store: &Store,
@@ -134,17 +161,14 @@ pub fn move_out(
 
     // Phase 1: copy and verify. Original untouched; on failure drop the copy.
     let copied = (|| -> Result<()> {
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).with_context(|| format!("Cannot create {}", parent.display()))?;
-        }
+        create_parents(dest)?;
         let mut done = 0u64;
         progress(Phase::Copying { done, total: stats.bytes });
         copy_tree(source, &partial, &mut |n| {
             done += n;
             progress(Phase::Copying { done, total: stats.bytes });
         }, cancel)?;
-        progress(Phase::Verifying);
-        verify_copy(source, &partial)?;
+        check_copy(source, &partial, stats.bytes, progress, cancel)?;
         progress(Phase::Switching);
         fs::rename(&partial, dest).with_context(|| format!("Cannot rename copy to {}", dest.display()))
     })();
@@ -212,8 +236,7 @@ pub fn move_back(store: &Store, record: &MoveRecord, progress: &mut dyn FnMut(Ph
             done += n;
             progress(Phase::Copying { done, total: stats.bytes });
         }, cancel)?;
-        progress(Phase::Verifying);
-        verify_copy(dest, &partial)
+        check_copy(dest, &partial, stats.bytes, progress, cancel)
     })();
     if let Err(e) = copied {
         drop_partial(&partial);
@@ -275,17 +298,14 @@ pub fn relocate(store: &Store, record: &MoveRecord, new_dest: &Path, progress: &
     store.update(|s| s.in_progress = Some(Op { kind: OpKind::Relocate, record: record.clone(), new_dest: Some(new_dest.to_path_buf()) }))?;
 
     let copied = (|| -> Result<()> {
-        if let Some(parent) = new_dest.parent() {
-            fs::create_dir_all(parent).with_context(|| format!("Cannot create {}", parent.display()))?;
-        }
+        create_parents(new_dest)?;
         let mut done = 0u64;
         progress(Phase::Copying { done, total: stats.bytes });
         copy_tree(dest, &partial, &mut |n| {
             done += n;
             progress(Phase::Copying { done, total: stats.bytes });
         }, cancel)?;
-        progress(Phase::Verifying);
-        verify_copy(dest, &partial)?;
+        check_copy(dest, &partial, stats.bytes, progress, cancel)?;
         progress(Phase::Switching);
         fs::rename(&partial, new_dest).with_context(|| format!("Cannot rename copy to {}", new_dest.display()))
     })();
@@ -344,6 +364,7 @@ pub fn recover(store: &Store) -> Result<Option<String>> {
             drop_partial(&with_suffix(dest, PARTIAL));
             let old = with_suffix(source, OLD);
             if is_link_to(source, dest) {
+                need_files(dest, &r.name)?;
                 if is_real_dir(&old) {
                     let _ = delete_tree(&old);
                 }
@@ -370,11 +391,14 @@ pub fn recover(store: &Store) -> Result<Option<String>> {
         }
         OpKind::MoveBack => {
             let partial = with_suffix(source, PARTIAL);
+            if !is_real_dir(source) {
+                need_files(dest, &r.name)?;
+            }
             if is_link_to(source, dest) {
                 drop_partial(&partial);
                 format!("Cancelled the interrupted move back of {}. It is still moved.", r.name)
             } else if !exists(source) {
-                if is_real_dir(&partial) && is_real_dir(dest) && verify_copy(dest, &partial).is_ok() {
+                if is_real_dir(&partial) && is_real_dir(dest) && same_files(dest, &partial) {
                     fs::rename(&partial, source)?;
                     delete_tree(dest)?;
                     store.update(|s| s.moves.retain(|m| norm(&m.source) != norm(source)))?;
@@ -411,16 +435,18 @@ pub fn recover(store: &Store) -> Result<Option<String>> {
                 Ok(())
             };
             if is_link_to(source, &new_dest) {
+                need_files(&new_dest, &r.name)?;
                 finish(store)?;
                 format!("Finished moving {} to {}.", r.name, new_dest.display())
             } else if is_link_to(source, dest) {
+                need_files(dest, &r.name)?;
                 // Not switched yet: anything at new_dest is our copy.
                 if is_real_dir(&new_dest) {
                     delete_tree(&new_dest)?;
                 }
                 format!("Cancelled the interrupted move of {}. It is still at {}.", r.name, dest.display())
             } else if !exists(source) {
-                if is_real_dir(&new_dest) && is_real_dir(dest) && verify_copy(dest, &new_dest).is_ok() {
+                if is_real_dir(&new_dest) && is_real_dir(dest) && same_files(dest, &new_dest) {
                     junction::create(&new_dest, source)?;
                     finish(store)?;
                     format!("Finished moving {} to {}.", r.name, new_dest.display())
@@ -448,7 +474,7 @@ pub fn clean_leftovers(store: &Store) -> Vec<String> {
     let mut notes = Vec::new();
     for r in &state.moves {
         let old = with_suffix(&r.source, OLD);
-        if is_real_dir(&old) && is_link_to(&r.source, &r.dest) {
+        if is_real_dir(&old) && health(r) == Health::Ok {
             match delete_tree(&old) {
                 Ok(()) => notes.push(format!("Deleted the old copy of {}.", r.name)),
                 Err(e) => notes.push(format!("Still cannot delete {} ({e:#}).", old.display())),
@@ -468,6 +494,35 @@ pub fn repair_link(store: &Store, r: &MoveRecord) -> Result<()> {
         bail!("The files aren't at {} any more, so there's nothing to link to.", r.dest.display());
     }
     junction::create(&r.dest, &r.source).with_context(|| format!("Could not create the link at {}", r.source.display()))
+}
+
+/// Whether a moved program can be changed by any program, though Program Files wouldn't allow it.
+pub fn is_unprotected(r: &MoveRecord) -> bool {
+    health(r) == Health::Ok && crate::fsutil::is_unprotected(&r.source, &r.dest)
+}
+
+/// Gives a moved program Program Files' protection back.
+pub fn protect(r: &MoveRecord) -> Result<()> {
+    if health(r) != Health::Ok {
+        bail!("{} isn't where Charon moved it.", r.name);
+    }
+    crate::fsutil::protect(&r.source, &r.dest)
+}
+
+/// After a moved program was uninstalled: removes Charon's link and record, and returns the
+/// folder on the other drive if the uninstaller left files in it. Deletes no files.
+pub fn after_uninstall(store: &Store, location: &Path) -> Option<PathBuf> {
+    let r = store.load().ok()?.moves.into_iter().find(|r| norm(&r.source) == norm(location))?;
+    if is_link_to(&r.source, &r.dest) {
+        fs::remove_dir(&r.source).ok()?; // removes only the link
+    }
+    forget(store, &r).ok()?;
+    let _ = fs::remove_dir(&r.dest); // only if it's empty
+    if is_real_dir(&r.dest) {
+        return Some(r.dest);
+    }
+    remove_empty_parents(&r.dest);
+    None
 }
 
 /// Stops tracking a move. No files or links are touched.
@@ -777,5 +832,109 @@ mod tests {
         let notes = clean_leftovers(&e.store);
         assert_eq!(notes.len(), 1);
         assert!(!exists(&old));
+    }
+
+    fn icacls(args: &[&str]) {
+        assert!(crate::tool("icacls").args(args).output().unwrap().status.success(), "icacls {args:?}");
+    }
+
+    fn sddl(p: &Path) -> String {
+        let o = crate::tool("powershell").args(["-NoProfile", "-Command", &format!("(Get-Acl -LiteralPath {}).Sddl", crate::ps_quote(&p.to_string_lossy()))]).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    /// Program Files is read-only to normal programs. A moved app must stay that way, or any
+    /// program could swap files that later run as admin.
+    #[test]
+    fn a_moved_app_keeps_its_protection() {
+        let e = env();
+        let me = std::env::var("USERNAME").unwrap();
+        let target = e._t.path().join("Target");
+        fs::create_dir_all(&target).unwrap();
+        // The target drive lets Users change everything, as a second drive usually does.
+        icacls(&[&target.to_string_lossy(), "/grant", "*S-1-5-32-545:(OI)(CI)M"]);
+        icacls(&[&e.source.to_string_lossy(), "/inheritance:r", "/grant", &format!("{me}:(OI)(CI)F"), "*S-1-5-32-545:(OI)(CI)RX"]);
+        // One file the app's installer opened up on purpose.
+        icacls(&[&e.source.join("data/a.txt").to_string_lossy(), "/grant", "*S-1-5-32-545:M"]);
+        out(&e).unwrap();
+        const MODIFY: &str = "0x1301bf;;;BU";
+        for p in [e.dest.clone(), e.dest.join("dummy.exe"), e.dest.join("data")] {
+            let s = sddl(&p);
+            assert!(s.contains(";BU)") && !s.contains(MODIFY), "Users can change {}: {s}", p.display());
+        }
+        assert!(sddl(&e.dest.join("data/a.txt")).contains(MODIFY), "special permissions come along too");
+        let rec = e.store.load().unwrap().moves[0].clone();
+        move_back(&e.store, &rec, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+        assert!(!sddl(&e.source.join("dummy.exe")).contains(MODIFY));
+    }
+
+    #[test]
+    fn long_paths_move() {
+        let e = env();
+        let deep = (0..12).fold(e.source.clone(), |p, i| p.join(format!("a-rather-long-folder-name-{i}")));
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("file.txt"), b"deep").unwrap();
+        assert!(deep.as_os_str().len() > 300);
+        let o = out(&e).unwrap();
+        assert!(o.warning.is_none(), "{:?}", o.warning);
+        assert!(is_link_to(&e.source, &e.dest));
+    }
+
+    /// The link exists but the drive behind it is unplugged: the original is the only copy in reach.
+    #[test]
+    fn repair_never_deletes_the_only_copy_in_reach() {
+        let e = env();
+        copy_to(&e.source, &e.dest);
+        let old = with_suffix(&e.source, OLD);
+        fs::rename(&e.source, &old).unwrap();
+        junction::create(&e.dest, &e.source).unwrap();
+        delete_tree(&e.dest).unwrap(); // "unplugged"
+        let rec = journal(&e, OpKind::MoveOut);
+        assert!(recover(&e.store).is_err());
+        assert!(old.join("dummy.exe").exists(), "recover deleted the last copy");
+        e.store.update(|s| { s.in_progress = None; s.moves.push(rec) }).unwrap();
+        clean_leftovers(&e.store);
+        assert!(old.join("dummy.exe").exists(), "clean_leftovers deleted the last copy");
+    }
+
+    #[test]
+    fn relocate_repair_never_deletes_the_only_copy_in_reach() {
+        let e = env();
+        out(&e).unwrap();
+        let new_dest = e._t.path().join("Third").join("Dummy App");
+        copy_to(&e.dest, &new_dest);
+        journal(&e, OpKind::Relocate);
+        e.store.update(|s| s.in_progress.as_mut().unwrap().new_dest = Some(new_dest.clone())).unwrap();
+        delete_tree(&e.dest).unwrap(); // the old drive is unplugged
+        assert!(recover(&e.store).is_err());
+        assert!(new_dest.join("dummy.exe").exists());
+    }
+
+    #[test]
+    fn uninstalling_a_moved_app_finds_its_files_on_the_other_drive() {
+        let e = env();
+        out(&e).unwrap();
+        fs::remove_file(e.dest.join("dummy.exe")).unwrap(); // the uninstaller left data/a.txt
+        assert_eq!(after_uninstall(&e.store, &e.source).as_deref(), Some(e.dest.as_path()));
+        assert!(!exists(&e.source) && e.store.load().unwrap().moves.is_empty());
+        assert!(e.dest.join("data/a.txt").exists(), "nothing is deleted without asking");
+        assert!(after_uninstall(&e.store, &e.source).is_none());
+    }
+
+    #[test]
+    fn an_older_move_can_be_protected_again() {
+        let e = env();
+        out(&e).unwrap();
+        let me = std::env::var("USERNAME").unwrap();
+        icacls(&[&e.dest.to_string_lossy(), "/reset", "/T"]);
+        icacls(&[&e.dest.to_string_lossy(), "/grant", "*S-1-5-32-545:(OI)(CI)M"]);
+        assert!(sddl(&e.dest.join("dummy.exe")).contains("0x1301bf;;;BU"));
+        icacls(&[&e.source.parent().unwrap().to_string_lossy(), "/inheritance:r", "/grant", &format!("{me}:(OI)(CI)F"), "*S-1-5-32-545:(OI)(CI)RX"]);
+        protect(&e.store.load().unwrap().moves[0]).unwrap();
+        for p in [e.dest.clone(), e.dest.join("dummy.exe"), e.dest.join("data/a.txt")] {
+            let s = sddl(&p);
+            assert!(s.contains(";BU)") && !s.contains("0x1301bf;;;BU"), "{}: {s}", p.display());
+        }
+        assert_eq!(fs::read(e.source.join("data/a.txt")).unwrap(), b"hello");
     }
 }

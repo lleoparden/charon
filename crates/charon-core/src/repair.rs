@@ -75,7 +75,7 @@ pub fn summary(out: &str, lines: usize) -> String {
 
 /// Runs a tool to the end and returns (success, short summary of its output).
 pub fn run(t: &Tool) -> Result<(bool, String)> {
-    let out = std::process::Command::new(t.exe).args(t.args).creation_flags(0x0800_0000).output().with_context(|| format!("Could not start {}", t.exe))?;
+    let out = crate::tool(t.exe).args(t.args).creation_flags(0x0800_0000).output().with_context(|| format!("Could not start {}", t.exe))?;
     let mut text = decode_console(&out.stdout);
     text.push_str(&decode_console(&out.stderr));
     Ok((out.status.success(), summary(&text, 3)))

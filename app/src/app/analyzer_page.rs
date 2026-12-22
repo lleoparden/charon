@@ -52,7 +52,7 @@ fn block_color(i: usize) -> Hsla {
 }
 
 pub(crate) fn show_in_explorer(path: &Path) {
-    let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", path.display())).spawn();
+    let _ = charon_core::tool("explorer.exe").arg(format!("/select,{}", path.display())).spawn();
 }
 
 fn short_count(n: u64) -> String {

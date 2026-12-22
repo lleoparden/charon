@@ -69,7 +69,7 @@ pub fn pretty(package: &str) -> String {
 const NO_WINDOW: u32 = 0x0800_0000;
 
 fn powershell(script: &str) -> Result<std::process::Output> {
-    std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", script]).creation_flags(NO_WINDOW).output().context("Could not run PowerShell")
+    crate::tool("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", script]).creation_flags(NO_WINDOW).output().context("Could not run PowerShell")
 }
 
 /// Store apps this user can remove, often-unused ones first.

@@ -2,7 +2,6 @@
 
 use anyhow::{Context, Result};
 use std::os::windows::process::CommandExt;
-use std::process::Command;
 
 /// (winget id, name, group). Every id was checked with `winget show --exact`.
 pub const APPS: &[(&str, &str, &str)] = &[
@@ -67,7 +66,7 @@ const NO_WINDOW: u32 = 0x0800_0000;
 
 /// Which of `APPS` are already installed, from one `winget list` (read-only).
 pub fn installed() -> Result<Vec<&'static str>> {
-    let out = Command::new("winget")
+    let out = crate::tool("winget")
         .args(["list", "--accept-source-agreements", "--disable-interactivity"])
         .creation_flags(NO_WINDOW)
         .output()
@@ -95,7 +94,7 @@ pub fn search(query: &str) -> Result<Vec<Found>> {
     if q.is_empty() || q.starts_with('-') {
         return Ok(Vec::new());
     }
-    let out = Command::new("winget")
+    let out = crate::tool("winget")
         .args(["search", q, "--source", "winget", "--accept-source-agreements", "--disable-interactivity"])
         .creation_flags(NO_WINDOW)
         .output()
@@ -126,7 +125,7 @@ pub fn install_found(id: &str) -> Result<()> {
 /// to install them all again on another PC.
 pub fn save_list(path: &std::path::Path) -> Result<usize> {
     let p = path.to_string_lossy().to_string();
-    let _ = Command::new("winget")
+    let _ = crate::tool("winget")
         .args(["export", "-o", &p, "--source", "winget", "--accept-source-agreements", "--disable-interactivity"])
         .creation_flags(NO_WINDOW)
         .output()

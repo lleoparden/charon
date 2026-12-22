@@ -86,7 +86,7 @@ fn installed() -> Vec<InstalledApp> {
 fn scan_review(app: InstalledApp, include_entry: bool) -> Review {
     let others = installed();
     let still_installed = app.key.exists();
-    let items = uninstall::find_leftovers(&app, &Roots::system(), include_entry, &others).into_iter().map(|l| (l, true)).collect();
+    let items = uninstall::find_leftovers(&app, &Roots::system(), include_entry, &others).into_iter().map(|l| (l, !still_installed)).collect();
     Review { title: app.name.clone(), items, still_installed }
 }
 
@@ -143,7 +143,7 @@ impl CharonApp {
     /// Runs each program's uninstaller in turn, then shows all leftovers in one review.
     /// Cancel stops waiting for the current one and starts no more.
     fn start_uninstall(&mut self, apps: Vec<InstalledApp>, cx: &mut Context<Self>) {
-        let incoming = self.uninstaller.incoming.clone();
+        let (incoming, store) = (self.uninstaller.incoming.clone(), self.store.clone());
         let title = if apps.len() == 1 { format!("Uninstalling {}", apps[0].name) } else { format!("Uninstalling {} programs", apps.len()) };
         self.start_job(title, "Couldn't uninstall it", cx, move |report, cancel| {
             let mut done: Vec<InstalledApp> = Vec::new();
@@ -187,6 +187,10 @@ impl CharonApp {
                     still.push(app.name.clone());
                 }
                 items.extend(r.items);
+                // A program Charon had moved: its files are on the other drive.
+                if let Some(dir) = app.location.as_deref().filter(|_| !r.still_installed).and_then(|l| charon_core::mover::after_uninstall(&store, l)) {
+                    items.push((Leftover { kind: LeftoverKind::Folder, bytes: tree_stats_lossy(&dir).bytes, path: dir.display().to_string(), reg: None, reason: "Where Charon had moved it".into() }, true));
+                }
             }
             let n = items.len();
             let names = done.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
@@ -360,7 +364,7 @@ impl CharonApp {
                     .gap_2()
                     .children(folder.map(|f| {
                         Button::new(SharedString::from(format!("open-{id}"))).small().ghost().icon(Icon::new(IconName::FolderOpen)).tooltip("Open the install folder").on_click(move |_, _, _| {
-                            let _ = std::process::Command::new("explorer.exe").arg(&f).spawn();
+                            let _ = charon_core::tool("explorer.exe").arg(&f).spawn();
                         })
                     }))
                     .child(

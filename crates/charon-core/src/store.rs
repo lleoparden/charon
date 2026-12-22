@@ -80,7 +80,10 @@ impl Store {
             fs::create_dir_all(dir)?;
         }
         let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(s)?)?;
+        let mut f = fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut f, &serde_json::to_vec_pretty(s)?)?;
+        f.sync_all()?; // on disk before the rename, or a power cut can leave an empty journal
+        drop(f);
         fs::rename(&tmp, &self.path).with_context(|| format!("cannot save {}", self.path.display()))
     }
 

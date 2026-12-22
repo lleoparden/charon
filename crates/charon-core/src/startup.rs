@@ -131,12 +131,7 @@ struct RawTask {
 
 fn ps(script: &str) -> Result<std::process::Output> {
     use std::os::windows::process::CommandExt;
-    std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", script]).creation_flags(0x0800_0000).output().context("Could not run PowerShell")
-}
-
-/// PowerShell single-quoted string.
-fn quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    crate::tool("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", script]).creation_flags(0x0800_0000).output().context("Could not run PowerShell")
 }
 
 /// Logon/boot tasks that aren't Microsoft's own.
@@ -158,7 +153,7 @@ pub fn set_task_enabled(t: &LogonTask, on: bool) -> Result<()> {
         anyhow::bail!("Windows' own tasks stay as they are.");
     }
     let verb = if on { "Enable-ScheduledTask" } else { "Disable-ScheduledTask" };
-    let out = ps(&format!("{verb} -TaskName {} -TaskPath {} -ErrorAction Stop | Out-Null", quote(&t.name), quote(&t.path)))?;
+    let out = ps(&format!("{verb} -TaskName {} -TaskPath {} -ErrorAction Stop | Out-Null", crate::ps_quote(&t.name), crate::ps_quote(&t.path)))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         anyhow::bail!("Couldn't change {}: {}", t.name, err.lines().find(|l| !l.trim().is_empty()).unwrap_or("access denied (it may need admin)").trim());
@@ -180,7 +175,6 @@ mod tests {
         assert!(!logon_tasks().unwrap().iter().find(|x| x.name == t.name).unwrap().enabled);
         set_task_enabled(&t, true).unwrap();
         assert!(logon_tasks().unwrap().iter().find(|x| x.name == t.name).unwrap().enabled);
-        assert_eq!(quote("it's"), "'it''s'");
         let ms = LogonTask { path: "\\Microsoft\\Windows\\".into(), ..t };
         assert!(set_task_enabled(&ms, false).is_err());
     }

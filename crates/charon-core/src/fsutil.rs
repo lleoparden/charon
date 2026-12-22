@@ -3,7 +3,9 @@
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
+use std::io::Read;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{fs, io};
@@ -58,9 +60,14 @@ fn walk(root: &Path, lossy: bool) -> Result<TreeStats> {
 }
 
 /// Copies `src` into a new directory `dst` (which must not exist).
-/// Refuses trees that contain links. `on_bytes` gets byte deltas.
+/// Refuses trees that contain links. `on_bytes` gets byte deltas. Permissions come along.
 pub fn copy_tree(src: &Path, dst: &Path, on_bytes: &mut dyn FnMut(u64), cancel: &AtomicBool) -> Result<()> {
     fs::create_dir(dst).with_context(|| format!("cannot create {}", dst.display()))?;
+    let permissions = has_permissions(src) && has_permissions(dst);
+    if permissions {
+        copy_permissions(src, dst, true)?;
+    }
+    let mut dirs = Vec::new();
     let mut stack = vec![(src.to_path_buf(), dst.to_path_buf())];
     while let Some((s, d)) = stack.pop() {
         for e in fs::read_dir(&s).with_context(|| format!("cannot read {}", s.display()))? {
@@ -73,10 +80,20 @@ pub fn copy_tree(src: &Path, dst: &Path, on_bytes: &mut dyn FnMut(u64), cancel: 
             }
             if m.is_dir() {
                 fs::create_dir(&dp).with_context(|| format!("cannot create {}", dp.display()))?;
+                dirs.push((sp.clone(), dp.clone()));
                 stack.push((sp, dp));
             } else {
                 copy_file(&sp, &dp, on_bytes, cancel)?;
+                if permissions {
+                    copy_permissions(&sp, &dp, false)?;
+                }
             }
+        }
+    }
+    // Folders last, deepest first: their rules may not let anyone add files.
+    if permissions {
+        for (s, d) in dirs.iter().rev() {
+            copy_permissions(s, d, false)?;
         }
     }
     Ok(())
@@ -109,8 +126,11 @@ unsafe extern "system" fn progress(
     if ctx.cancel.load(Ordering::Relaxed) { 1 /* PROGRESS_CANCEL */ } else { 0 /* PROGRESS_CONTINUE */ }
 }
 
+/// NUL-terminated for the Windows API, in the `\\?\` form that allows paths over 260 characters.
 fn wide(p: &Path) -> Vec<u16> {
-    p.as_os_str().encode_wide().chain(Some(0)).collect()
+    let b = p.as_os_str().as_encoded_bytes();
+    let prefix = if b.get(1..3) == Some(br":\") && b.len() > 3 { r"\\?\" } else { "" };
+    prefix.encode_utf16().chain(p.as_os_str().encode_wide()).chain(Some(0)).collect()
 }
 
 /// CopyFileExW keeps attributes, timestamps and alternate data streams.
@@ -160,17 +180,161 @@ fn listing(root: &Path) -> Result<BTreeMap<PathBuf, Option<u64>>> {
     Ok(out)
 }
 
-/// Checks that `copy` has exactly the same files and sizes as `orig`.
-pub fn verify_copy(orig: &Path, copy: &Path) -> Result<()> {
+/// Checks that `copy` has exactly the same files as `orig`, byte for byte.
+/// `on_bytes` gets how much was compared.
+pub fn verify_copy(orig: &Path, copy: &Path, on_bytes: &mut dyn FnMut(u64), cancel: &AtomicBool) -> Result<()> {
     let a = listing(orig)?;
     let b = listing(copy)?;
     if a.len() != b.len() {
         bail!("copy check failed: {} entries in original, {} in copy", a.len(), b.len());
     }
+    let (mut x, mut y) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
     for (k, v) in &a {
-        match b.get(k) {
-            Some(w) if w == v => {}
-            _ => bail!("copy check failed at {}", k.display()),
+        if b.get(k) != Some(v) {
+            bail!("copy check failed at {}", k.display());
+        }
+        let Some(mut left) = *v else { continue };
+        let open = |root: &Path| fs::File::open(root.join(k)).with_context(|| format!("cannot read {}", root.join(k).display()));
+        let (mut f, mut g) = (open(orig)?, open(copy)?);
+        while left > 0 {
+            if cancel.load(Ordering::Relaxed) {
+                bail!("cancelled");
+            }
+            let n = left.min(1 << 20) as usize;
+            f.read_exact(&mut x[..n]).with_context(|| format!("cannot read {}", orig.join(k).display()))?;
+            g.read_exact(&mut y[..n]).with_context(|| format!("cannot read {}", copy.join(k).display()))?;
+            if x[..n] != y[..n] {
+                bail!("copy check failed: {} is not the same in the copy", k.display());
+            }
+            left -= n as u64;
+            on_bytes(n as u64);
+        }
+    }
+    Ok(())
+}
+
+/// Makes Windows write everything it still holds in memory for `path`'s drive, so the copy
+/// survives a power cut before the original is deleted. Needs admin; without it Windows
+/// writes in its own time, as after any copy.
+pub fn flush_drive(path: &Path) {
+    if let Some(l) = crate::drives::letter_of(path) {
+        if let Ok(f) = fs::OpenOptions::new().read(true).write(true).open(format!(r"\\.\{l}:")) {
+            let _ = f.sync_all();
+        }
+    }
+}
+
+// ---------- permissions ----------
+
+/// Whether the drive holding `path` stores Windows permissions (NTFS does, exFAT doesn't).
+fn has_permissions(path: &Path) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationW;
+    const FILE_PERSISTENT_ACLS: u32 = 8;
+    let Some(l) = crate::drives::letter_of(path) else { return false };
+    let root = wide(Path::new(&format!("{l}:\\")));
+    let mut flags = 0u32;
+    // SAFETY: `root` is NUL-terminated; every out-pointer not needed is null with length 0.
+    let ok = unsafe { GetVolumeInformationW(root.as_ptr(), std::ptr::null_mut(), 0, std::ptr::null_mut(), std::ptr::null_mut(), &mut flags, std::ptr::null_mut(), 0) };
+    ok != 0 && flags & FILE_PERSISTENT_ACLS != 0
+}
+
+/// Copies who may do what (the DACL) from `src` to `dst`. With `root`, `dst` stops inheriting
+/// from its new parent and keeps `src`'s rules instead. Otherwise only rules set on `src`
+/// itself are copied: inherited ones already come from `dst`'s own parent.
+fn copy_permissions(src: &Path, dst: &Path, root: bool) -> Result<()> {
+    use windows_sys::Win32::Security::*;
+    const INHERITED: u8 = 0x10;
+    let (s, d) = (wide(src), wide(dst));
+    let fail = |what: &str, p: &Path| Err(io::Error::last_os_error()).with_context(|| format!("cannot {what} the permissions of {}", p.display()));
+    let mut need = 0u32;
+    // SAFETY: asks only for the size.
+    unsafe { GetFileSecurityW(s.as_ptr(), DACL_SECURITY_INFORMATION, std::ptr::null_mut(), 0, &mut need) };
+    let mut buf = vec![0u64; (need as usize).div_ceil(8)]; // u64: descriptors must be aligned
+    let sd: PSECURITY_DESCRIPTOR = buf.as_mut_ptr().cast();
+    // SAFETY: `sd` points at `need` writable bytes that outlive every call below; all other
+    // pointers are locals, and the ACE pointers come from the descriptor in `buf` itself.
+    unsafe {
+        if need == 0 || GetFileSecurityW(s.as_ptr(), DACL_SECURITY_INFORMATION, sd, need, &mut need) == 0 {
+            return fail("read", src);
+        }
+        let (mut present, mut defaulted, mut acl) = (0, 0, std::ptr::null_mut::<ACL>());
+        let (mut control, mut rev) = (0u16, 0u32);
+        if GetSecurityDescriptorDacl(sd, &mut present, &mut acl, &mut defaulted) == 0 || GetSecurityDescriptorControl(sd, &mut control, &mut rev) == 0 {
+            return fail("read", src);
+        }
+        if present == 0 || acl.is_null() {
+            return Ok(());
+        }
+        let mut own = control & SE_DACL_PROTECTED != 0;
+        for i in 0..(*acl).AceCount as u32 {
+            let mut ace = std::ptr::null_mut();
+            if GetAce(acl, i, &mut ace) == 0 {
+                return fail("read", src);
+            }
+            let flags = &mut (*ace.cast::<ACE_HEADER>()).AceFlags;
+            own |= *flags & INHERITED == 0;
+            if root {
+                *flags &= !INHERITED;
+            }
+        }
+        if root {
+            SetSecurityDescriptorControl(sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED);
+        } else if !own {
+            return Ok(());
+        }
+        if SetFileSecurityW(d.as_ptr(), DACL_SECURITY_INFORMATION, sd) == 0 {
+            return fail("set", dst);
+        }
+    }
+    Ok(())
+}
+
+/// The folders above a moved program (`X:\Charon\...`), made one by one. As admin they get
+/// Program Files' own rules, so nobody can swap a protected program by renaming a parent.
+pub fn create_parents(dest: &Path) -> Result<()> {
+    let Some(parent) = dest.parent() else { return Ok(()) };
+    let in_charon = dest.components().nth(2).is_some_and(|c| c.as_os_str().eq_ignore_ascii_case("Charon"));
+    if in_charon && crate::is_admin() && has_permissions(dest) {
+        let model = std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Program Files"));
+        for dir in parent.ancestors().collect::<Vec<_>>().into_iter().rev().filter(|d| d.components().count() >= 3) {
+            if !dir.exists() {
+                fs::create_dir(dir).with_context(|| format!("Cannot create {}", dir.display()))?;
+            }
+            copy_permissions(&model, dir, true)?;
+        }
+    }
+    fs::create_dir_all(parent).with_context(|| format!("Cannot create {}", parent.display()))
+}
+
+/// Whether a program moved out of Program Files lost its protection (moves before 0.18 did).
+pub fn is_unprotected(source: &Path, dest: &Path) -> bool {
+    use windows_sys::Win32::Security::*;
+    let from_pf = ["ProgramFiles", "ProgramFiles(x86)"].iter().filter_map(std::env::var_os).any(|p| is_within(source, Path::new(&p)));
+    if !from_pf || !has_permissions(dest) {
+        return false;
+    }
+    let d = wide(dest);
+    let mut buf = [0u64; 1024];
+    let (mut need, mut control, mut rev) = (0u32, 0u16, 0u32);
+    // SAFETY: the buffer is aligned, its true size is passed, and it outlives both calls.
+    unsafe {
+        GetFileSecurityW(d.as_ptr(), DACL_SECURITY_INFORMATION, buf.as_mut_ptr().cast(), 8192, &mut need) != 0
+            && GetSecurityDescriptorControl(buf.as_mut_ptr().cast(), &mut control, &mut rev) != 0
+            && control & SE_DACL_PROTECTED == 0
+    }
+}
+
+/// Gives an already moved program the rules of the folder its link sits in (Program Files),
+/// for the whole tree. Changes permissions only, never files.
+pub fn protect(source: &Path, dest: &Path) -> Result<()> {
+    create_parents(dest)?;
+    copy_permissions(source.parent().context("no parent folder")?, dest, true)?;
+    // Everything inside goes back to inheriting from `dest`.
+    let inside = dest.join("*");
+    if fs::read_dir(dest)?.next().is_some() {
+        let out = crate::tool("icacls").arg(&inside).args(["/reset", "/T", "/C", "/L", "/Q"]).creation_flags(0x0800_0000).output()?;
+        if !out.status.success() {
+            bail!("Some files kept their old permissions: {}", String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("").trim());
         }
     }
     Ok(())
@@ -247,7 +411,7 @@ mod tests {
         let dst = t.path().join("dst");
         let mut seen = 0u64;
         copy_tree(&src, &dst, &mut |n| seen += n, &AtomicBool::new(false)).unwrap();
-        verify_copy(&src, &dst).unwrap();
+        verify_copy(&src, &dst, &mut |_| {}, &AtomicBool::new(false)).unwrap();
         let stats = tree_stats(&src).unwrap();
         assert_eq!(stats, TreeStats { bytes: 300_000 + 4 + 0 + 2, files: 4, links: 0 });
         assert!(seen >= stats.bytes);
@@ -263,9 +427,9 @@ mod tests {
         make_tree(&a);
         copy_tree(&a, &b, &mut |_| {}, &AtomicBool::new(false)).unwrap();
         fs::write(b.join("bin/core.dll"), b"changed!").unwrap();
-        assert!(verify_copy(&a, &b).is_err());
+        assert!(verify_copy(&a, &b, &mut |_| {}, &AtomicBool::new(false)).is_err());
         fs::remove_file(b.join("bin/core.dll")).unwrap();
-        assert!(verify_copy(&a, &b).is_err());
+        assert!(verify_copy(&a, &b, &mut |_| {}, &AtomicBool::new(false)).is_err());
     }
 
     #[test]
@@ -303,5 +467,16 @@ mod tests {
     fn within_is_case_insensitive_and_boundary_safe() {
         assert!(is_within(Path::new(r"C:\Program Files\Foo\a.exe"), Path::new(r"c:\program files\foo")));
         assert!(!is_within(Path::new(r"C:\Program Files\FooBar\a.exe"), Path::new(r"C:\Program Files\Foo")));
+    }
+
+    /// Same name, same size, different bytes: a damaged copy must not pass as good.
+    #[test]
+    fn verify_compares_contents_not_just_sizes() {
+        let t = tempfile::tempdir().unwrap();
+        let (a, b) = (t.path().join("a"), t.path().join("b"));
+        make_tree(&a);
+        copy_tree(&a, &b, &mut |_| {}, &AtomicBool::new(false)).unwrap();
+        fs::write(b.join("bin/core.dll"), b"c0re").unwrap();
+        assert!(verify_copy(&a, &b, &mut |_| {}, &AtomicBool::new(false)).is_err());
     }
 }

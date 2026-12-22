@@ -3,7 +3,6 @@
 use anyhow::{Context, Result, ensure};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub fn start_menu() -> PathBuf {
     std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(r"Microsoft\Windows\Start Menu\Programs\Charon.lnk")
@@ -20,7 +19,7 @@ pub fn create(lnk: &Path, target: &Path) -> Result<()> {
     if let Some(dir) = lnk.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let out = Command::new("powershell.exe")
+    let out = crate::tool("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("CHARON_LNK", lnk)
         .env("CHARON_TARGET", target)

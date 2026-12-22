@@ -4,7 +4,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const API: &str = "https://api.github.com/repos/lleoparden/charon/releases/latest";
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -29,7 +28,7 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 
 /// Uses Windows' own curl.exe, so Charon needs no HTTP library.
 fn curl(args: &[&str]) -> Result<Vec<u8>> {
-    let out = Command::new("curl.exe")
+    let out = crate::tool("curl.exe")
         .args(["-sSLf", "--max-time", "300", "-A", "Charon-updater"])
         .args(args)
         .creation_flags(NO_WINDOW)
@@ -71,7 +70,7 @@ fn parse_release(json: &str) -> Result<Release> {
 
 fn sha256_of(path: &Path) -> Result<String> {
     // certutil ships with Windows; no hashing crate needed.
-    let out = Command::new("certutil").args(["-hashfile"]).arg(path).arg("SHA256").creation_flags(NO_WINDOW).output()?;
+    let out = crate::tool("certutil").args(["-hashfile"]).arg(path).arg("SHA256").creation_flags(NO_WINDOW).output()?;
     let text = String::from_utf8_lossy(&out.stdout);
     text.lines().map(|l| l.replace(' ', "").to_ascii_lowercase()).find(|l| l.len() == 64 && l.chars().all(|c| c.is_ascii_hexdigit())).context("Couldn't hash the download")
 }

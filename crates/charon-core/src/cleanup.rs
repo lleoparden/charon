@@ -273,7 +273,7 @@ fn hiberfil_size() -> u64 {
 /// Runs a Windows tool without a console window; returns whether it succeeded.
 fn run_quiet(exe: &str, args: &[&str]) -> bool {
     use std::os::windows::process::CommandExt;
-    std::process::Command::new(exe).args(args).creation_flags(0x0800_0000).status().is_ok_and(|s| s.success())
+    crate::tool(exe).args(args).creation_flags(0x0800_0000).status().is_ok_and(|s| s.success())
 }
 
 /// Frees space by running `f`, measured as the system drive's free space before and after.
@@ -318,7 +318,14 @@ fn empty_recycle_bin() -> bool {
     unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), std::ptr::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) == 0 }
 }
 
-/// Files under `dir` (not following links) last changed before `cutoff`.
+/// When a file arrived or last changed, whichever is later: unzipping and installers keep
+/// a file's old date, but Windows notes when it was created here.
+fn touched(m: &fs::Metadata) -> SystemTime {
+    let t = |r: std::io::Result<SystemTime>| r.unwrap_or(SystemTime::UNIX_EPOCH);
+    t(m.modified()).max(t(m.created()))
+}
+
+/// Files under `dir` (not following links) that arrived and last changed before `cutoff`.
 fn old_files(dir: &Path, cutoff: SystemTime) -> Vec<(PathBuf, u64)> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -331,7 +338,7 @@ fn old_files(dir: &Path, cutoff: SystemTime) -> Vec<(PathBuf, u64)> {
             }
             if m.is_dir() {
                 stack.push(e.path());
-            } else if m.modified().is_ok_and(|t| t < cutoff) && !e.file_name().eq_ignore_ascii_case("desktop.ini") {
+            } else if touched(&m) < cutoff && !e.file_name().eq_ignore_ascii_case("desktop.ini") {
                 out.push((e.path(), m.len()));
             }
         }
@@ -354,8 +361,10 @@ pub fn measure(t: &Target) -> u64 {
             .map(|d| {
                 if d.ends_with(r"Microsoft\Windows\Explorer") {
                     fs::read_dir(d).map(|rd| rd.flatten().filter(|e| allowed_in(d, &e.file_name().to_string_lossy())).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()).unwrap_or(0)
-                } else {
+                } else if t.keep_newer_than.is_zero() {
                     tree_stats_lossy(d).bytes
+                } else {
+                    old_files(d, SystemTime::now() - t.keep_newer_than).iter().map(|f| f.1).sum()
                 }
             })
             .sum(),
@@ -387,10 +396,12 @@ fn clean_dir(dir: &Path, root: &Path, cutoff: SystemTime, cancel: &AtomicBool, r
                 continue;
             }
             clean_dir(&p, root, cutoff, cancel, res);
-            let _ = fs::remove_dir(&p); // only succeeds once empty
+            if touched(&m) <= cutoff {
+                let _ = fs::remove_dir(&p); // only succeeds once empty
+            }
             continue;
         }
-        if !allowed_in(dir, &e.file_name().to_string_lossy()) || m.modified().is_ok_and(|t| t > cutoff) {
+        if !allowed_in(dir, &e.file_name().to_string_lossy()) || touched(&m) > cutoff {
             res.skipped += 1;
             continue;
         }
@@ -482,7 +493,7 @@ pub const AUTO_TASK: &str = "Charon weekly cleanup";
 
 fn ps(script: &str) -> anyhow::Result<std::process::Output> {
     use std::os::windows::process::CommandExt;
-    Ok(std::process::Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", script]).creation_flags(0x0800_0000).output()?)
+    Ok(crate::tool("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", script]).creation_flags(0x0800_0000).output()?)
 }
 
 pub fn auto_clean_scheduled() -> bool {
@@ -492,9 +503,9 @@ pub fn auto_clean_scheduled() -> bool {
 /// Turns the weekly cleanup on (a Task Scheduler task for this user, Sundays at noon) or off.
 pub fn schedule_auto_clean(on: bool, exe: &Path) -> anyhow::Result<()> {
     let script = if on {
-        let exe = exe.to_string_lossy().replace('\'', "''");
+        let exe = crate::ps_quote(&exe.to_string_lossy());
         format!(
-            "$a = New-ScheduledTaskAction -Execute '{exe}' -Argument '--auto-clean'; $t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 12pm; $s = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnBatteries; Register-ScheduledTask -TaskName '{AUTO_TASK}' -Action $a -Trigger $t -Settings $s -Description 'Cleans temp files and caches once a week (Charon).' -Force -ErrorAction Stop | Out-Null"
+            "$a = New-ScheduledTaskAction -Execute {exe} -Argument '--auto-clean'; $t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 12pm; $s = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnBatteries; Register-ScheduledTask -TaskName '{AUTO_TASK}' -Action $a -Trigger $t -Settings $s -Description 'Cleans temp files and caches once a week (Charon).' -Force -ErrorAction Stop | Out-Null"
         )
     } else {
         format!("Unregister-ScheduledTask -TaskName '{AUTO_TASK}' -Confirm:$false -ErrorAction SilentlyContinue")
@@ -528,10 +539,12 @@ fn wide(p: &Path) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
 
     fn age(p: &Path, days: u64) {
-        let f = fs::OpenOptions::new().write(true).open(p).unwrap();
-        f.set_modified(SystemTime::now() - Duration::from_secs(days * 86400)).unwrap();
+        let f = fs::OpenOptions::new().write(true).custom_flags(0x0200_0000 /* opens folders too */).open(p).unwrap();
+        let t = SystemTime::now() - Duration::from_secs(days * 86400);
+        f.set_times(fs::FileTimes::new().set_modified(t).set_created(t)).unwrap();
     }
 
     #[test]
@@ -544,6 +557,7 @@ mod tests {
         age(&root.join("Temp/old.tmp"), 3);
         fs::write(root.join("Temp/sub/old2.tmp"), vec![1u8; 500]).unwrap();
         age(&root.join("Temp/sub/old2.tmp"), 3);
+        age(&root.join("Temp/sub"), 3);
         fs::write(root.join("Temp/fresh.tmp"), b"in use").unwrap();
         fs::write(root.join("CacheA/x.bin"), vec![1u8; 2000]).unwrap();
         let outside = t.path().join("precious");
@@ -553,7 +567,7 @@ mod tests {
 
         assert!(fs::symlink_metadata(root.join("CacheA").join("link")).unwrap().file_type().is_symlink(), "link made");
         let targets = test_targets(&root);
-        assert_eq!(measure(&targets[0]), 1000 + 500 + 6);
+        assert_eq!(measure(&targets[0]), 1000 + 500, "a fresh file is not counted: it would be kept");
         let r0 = clean(&targets[0], &AtomicBool::new(false));
         assert_eq!((r0.freed, r0.files, r0.skipped), (1500, 2, 1));
         assert!(root.join("Temp").is_dir(), "the folder itself stays");
@@ -642,5 +656,23 @@ mod tests {
         let hib = targets().into_iter().find(|t| t.kind == Kind::Hibernation).unwrap();
         assert!(hib.admin && !hib.default_on, "system changes are never ticked by default");
         let _ = measure(&hib);
+    }
+
+    /// Unzipping and installers keep a file's old date, so "changed long ago" alone would
+    /// take files that arrived a minute ago.
+    #[test]
+    fn files_that_just_arrived_are_kept_whatever_their_date() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("temp");
+        fs::create_dir_all(root.join("installer/empty-work-folder")).unwrap();
+        let f = root.join("installer/setup.dat");
+        fs::write(&f, b"x").unwrap();
+        fs::OpenOptions::new().write(true).open(&f).unwrap().set_modified(SystemTime::now() - Duration::from_secs(400 * 86400)).unwrap();
+        assert!(old_files(&root, SystemTime::now() - DAY).is_empty(), "offered as an old download");
+        let target = Target { id: "x", name: "x", about: "", kind: Kind::Folders(vec![root.clone()]), keep_newer_than: DAY, admin: false, default_on: false };
+        assert_eq!(measure(&target), 0, "promises space it won't free");
+        clean(&target, &AtomicBool::new(false));
+        assert!(f.exists(), "deleted a running installer's file");
+        assert!(root.join("installer/empty-work-folder").exists(), "deleted a folder made a moment ago");
     }
 }
