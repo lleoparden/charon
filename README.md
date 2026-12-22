@@ -6,38 +6,36 @@
 [Download](https://github.com/lleoparden/charon/releases/latest) ·
 [Report a problem](https://github.com/lleoparden/charon/issues)
 
-![Charon's Disk Analyzer](docs/app/analyzer.webp)
+![Charon's Home page](docs/app/home.webp)
 
 Charon moves a program's folder to another drive and leaves a link (an NTFS junction)
 at the old place, so Windows, shortcuts, updaters and uninstallers keep working. Around
 that it gathers the tools you reach for when C: is full: a disk analyzer, a complete
 uninstaller, cleanup, duplicates, startup, app updates and installs, PC health and tweaks.
 
-## Tools
+## What it does
 
-| Storage | |
+| Make room | |
 |---|---|
-| **Programs / Epic Games** | Move a program, an Epic game or any big folder to another drive. |
-| **Moved** | Move it back, or on to another drive. The one link is re-pointed, never chained. |
-| **Disk Analyzer** | Folders by size, a treemap, the largest files and file types, with suggestions. Export to CSV. |
-| **Duplicates** | Finds identical files by their contents. Always keeps at least one copy. |
-| **File hash** | MD5, SHA-1, SHA-256 and SHA-512 of a file, checked against the checksum a download page gives. |
-| **Cleanup** | Temp, Windows Update, crash dumps, browser, shader, developer and game-launcher caches, and more. Optional weekly run. |
+| **Move programs** | Finds programs on every drive and moves one, an Epic game or any big folder to another drive. Already moved things go back, or on to another drive, with one click. |
+| **Clean up junk** | Temporary files, old Windows Update files, crash reports, browser, game and app caches. Optional weekly run. |
+| **What's taking space** | Folders by size, a map of the drive, the largest files and file types, with suggestions. |
+| **Duplicate files** | Finds identical files by their contents. Always keeps at least one copy. |
 
 | Apps | |
 |---|---|
-| **Uninstaller** | The app's own uninstaller, then the folders and registry entries it left behind. Store apps too. |
-| **Startup** | Turn startup programs and logon tasks on or off. |
-| **Updates** | Newer versions found by winget; update one or all, or ignore one. |
-| **Install apps** | Ready-made sets (Essentials, Developer, Designer, Gamer, Student, Office worker), search all of winget, save your app list and install it on a new PC. |
+| **Uninstall** | The app's own uninstaller, then the files and registry entries it left behind. Store apps too. |
+| **Update** | Newer versions found by winget; update one or all, or skip one. |
+| **Install** | Ready-made sets (Essentials, Developer, Designer, Gamer, Student, Office worker), search all of winget, save your app list and install it on a new PC. |
+| **Startup apps** | Choose what opens by itself when Windows starts. |
 
-| System | |
+| This PC | |
 |---|---|
-| **PC Health** | Live CPU and memory, top programs, disk health (NVMe data written, wear, temperature), graphics, battery, and a plain-language health check. |
-| **Tweaks** | Reversible Windows settings and a one-click Debloat for ads, tracking and AI features (Copilot, Recall, Click to Do). |
-| **Right-click menu** | Hide what programs added to Explorer's right-click menu, and bring it back any time. |
+| **PC checkup** | What needs attention, processor and memory use, disk health (wear, temperature, data written), graphics, battery, and Windows repair tools. |
+| **Windows options** | Turn off ads, tracking and AI features (Copilot, Recall, Click to Do), and hide what programs added to the right-click menu. Every switch goes back. |
+| **Check a download** | Compares a file's MD5, SHA-1, SHA-256 or SHA-512 with the one its download page gives. |
 
-Optionally, Explorer's own right-click menu gets *Check hash with Charon* on files and *Move to another
+Optionally, Explorer's own right-click menu gets *Check this download with Charon* on files and *Move to another
 drive with Charon* on folders. In Charon, right-click any file or folder for *Open file location* and *Copy path*. Ctrl+F searches the
 page, Ctrl+1 to Ctrl+9 switch pages. Charon updates itself.
 
@@ -62,8 +60,8 @@ plain `charon.exe`, and lists the SHA-256 of both.
   `%ProgramData%\Charon\state.json`).
 - **Removals** (leftovers, duplicates, analyzer files) go to the Recycle Bin. Registry keys are
   exported to `%ProgramData%\Charon\backups\*.reg` first. Leftovers match by exact name only.
-- **Cleanup** empties only known cache folders, and skips links, files in use and recent temp files.
-- **Tweaks** change your user settings, or machine settings only as Windows policy values; every
+- **Clean up junk** empties only known cache folders, and skips links, files in use and recent temp files.
+- **Windows options** change your user settings, or machine settings only as Windows policy values; every
   one can be switched back.
 - **Running as admin**, Charon starts Windows' tools and loads its DLLs only from Windows' own folders,
   never from the folder it sits in.
@@ -81,7 +79,7 @@ Needs Rust 1.100+ and the MSVC build tools. The UI uses [GPUI Kit](https://gpui-
 [Catppuccin](https://catppuccin.com) colours and the [Inter](https://rsms.me/inter/) font.
 
 Set `CHARON_TEST_ROOT=<folder>` to run against dummy data: Programs lists only that folder, the
-Uninstaller and Startup show only "Charon Dummy" entries, Cleanup and Tweaks use test targets,
+Uninstall and Startup apps show only "Charon Dummy" entries, Clean up junk and Windows options use test targets,
 and nothing can be installed, updated or removed from the real system.
 
 ## License
