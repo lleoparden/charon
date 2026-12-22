@@ -45,12 +45,6 @@ pub(super) struct Analyzer {
 
 const TREEMAP_ITEMS: usize = 60;
 
-/// Colors for treemap blocks: calm, distinct hues.
-fn block_color(i: usize) -> Hsla {
-    const HUES: [f32; 8] = [0.58, 0.47, 0.75, 0.08, 0.36, 0.95, 0.13, 0.66];
-    hsla(HUES[i % HUES.len()], 0.55, 0.42, 1.0)
-}
-
 pub(crate) fn show_in_explorer(path: &Path) {
     let _ = charon_core::tool("explorer.exe").arg(format!("/select,{}", path.display())).spawn();
 }
@@ -236,7 +230,7 @@ impl CharonApp {
     pub(super) fn analyzer_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let scanning = self.analyzer.running.is_some();
-        let mut top = h_flex().gap_2().items_center().flex_wrap().child(div().text_sm().text_color(theme.muted_foreground).child("Scan"));
+        let mut top = h_flex().gap_2().items_center().flex_wrap().child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Scan"));
         for d in &self.drives {
             let letter = d.letter;
             top = top.child(
@@ -259,7 +253,7 @@ impl CharonApp {
             let cancel = run.cancel.clone();
             v_flex()
                 .gap_2()
-                .p_4()
+                .p_3()
                 .rounded(theme.radius_lg)
                 .border_1()
                 .border_color(theme.primary)
@@ -273,7 +267,7 @@ impl CharonApp {
                 .child(Progress::new("scan-progress").loading(true))
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(ui::XS)
                         .text_color(theme.muted_foreground)
                         .child(format!("{} files · {} · {:.0} s", short_count(files), fmt_size(bytes), run.started.elapsed().as_secs_f32())),
                 )
@@ -317,21 +311,29 @@ impl CharonApp {
         }
         let tab = self.analyzer.tab;
         let tab_button = |id: &'static str, label: &'static str, t: Tab, cx: &mut Context<Self>| {
-            let b = Button::new(id).small().label(label);
-            let b = if tab == t { b.primary() } else { b.ghost() };
-            b.on_click(cx.listener(move |this, _, _, cx| {
+            let b = Button::new(id).label(label).on_click(cx.listener(move |this, _, _, cx| {
                 this.analyzer.tab = t;
                 cx.notify();
-            }))
+            }));
+            (b, tab == t)
         };
-        let tabs = h_flex()
-            .gap_1()
-            .child(tab_button("tab-sugg", "Suggestions", Tab::Suggestions, cx))
-            .child(tab_button("tab-folders", "Folders", Tab::Folders, cx))
-            .child(tab_button("tab-files", "Largest files", Tab::Files, cx))
-            .child(tab_button("tab-types", "File types", Tab::Types, cx));
-        let summary_line = div().text_xs().text_color(theme.muted_foreground).child(summary);
+        let tabs = [
+            tab_button("tab-sugg", "Suggestions", Tab::Suggestions, cx),
+            tab_button("tab-folders", "Folders", Tab::Folders, cx),
+            tab_button("tab-files", "Largest files", Tab::Files, cx),
+            tab_button("tab-types", "File types", Tab::Types, cx),
+        ];
+        let tabs = ui::tab_strip(tabs, cx);
+        let summary_line = div().text_size(ui::XS).text_color(theme.muted_foreground).child(summary);
         let content = match tab {
+            // Side by side in a narrow window, the folder names would have no room: map below the tree instead.
+            Tab::Folders if self.narrow => v_flex()
+                .flex_1()
+                .min_h_0()
+                .gap_3()
+                .child(self.folder_tree(cx))
+                .child(self.treemap(scan.clone(), cx).w_full().h(relative(0.40)))
+                .into_any_element(),
             Tab::Folders => h_flex()
                 .flex_1()
                 .min_h_0()
@@ -351,7 +353,8 @@ impl CharonApp {
         div()
             .flex_1()
             .min_w_0()
-            .h_full()
+            .min_h_0()
+            .when(!self.narrow, |d| d.h_full())
             .child(
                 uniform_list("folder-tree", count, cx.processor(|this, range: Range<usize>, _window, cx| this.tree_rows(range, cx)))
                     .size_full(),
@@ -381,7 +384,7 @@ impl CharonApp {
                     .gap_2()
                     .items_center()
                     .rounded(theme.radius)
-                    .when(focused, |d| d.bg(theme.secondary))
+                    .when(focused, |d| d.bg(theme.accent))
                     .hover(|d| d.bg(theme.secondary.opacity(0.6)))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(id, cx)))
                     .child(div().w(px(depth as f32 * 14.)))
@@ -390,20 +393,17 @@ impl CharonApp {
                             .small()
                             .text_color(theme.muted_foreground),
                     )
-                    .child(div().flex_1().min_w_0().truncate().text_sm().child(n.name.clone()))
+                    .child(div().flex_1().min_w_0().truncate().text_size(ui::SM).child(n.name.clone()))
                     .child(
                         div()
                             .w(px(48.))
-                            .h(px(6.))
-                            .rounded_full()
-                            .bg(theme.secondary)
-                            .child(div().h_full().rounded_full().bg(theme.primary).w(relative(share.clamp(0.0, 1.0)))),
+                            .child(ui::meter(share, theme.primary, cx)),
                     )
-                    .child(div().w(px(72.)).text_sm().text_right().child(fmt_size(n.size)))
+                    .child(div().w(px(72.)).text_size(ui::SM).text_right().child(fmt_size(n.size)))
                     .child({
                         // Grew or shrank by 100 MB or more since the last scan.
                         let change = self.analyzer.prev.as_ref().and_then(|h| h.change(&path, n.size)).filter(|c| c.unsigned_abs() >= 100 * 1024 * 1024);
-                        div().w(px(64.)).text_xs().text_right().children(change.map(|c| {
+                        div().w(px(64.)).text_size(ui::XS).text_right().children(change.map(|c| {
                             let text = if c > 0 { format!("+{}", fmt_size(c as u64)) } else { format!("−{}", fmt_size(c.unsigned_abs())) };
                             div().text_color(if c > 0 { theme.warning } else { theme.success }).child(text)
                         }))
@@ -416,7 +416,7 @@ impl CharonApp {
                         div().w(px(22.)).when(movable, |d| {
                             d.child(
                                 Button::new(SharedString::from(format!("mv-{id}")))
-                                    .xsmall()
+                                    .small()
                                     .ghost()
                                     .icon(Icon::new(IconName::ArrowLeftRight))
                                     .tooltip(format!("Move to {}: (keeps working through a link)", target.unwrap_or('?')))
@@ -431,7 +431,7 @@ impl CharonApp {
                     .child({
                         let path = path.clone();
                         Button::new(SharedString::from(format!("open-{id}")))
-                            .xsmall()
+                            .small()
                             .ghost()
                             .icon(Icon::new(IconName::ExternalLink))
                             .tooltip("Show in Explorer")
@@ -446,7 +446,7 @@ impl CharonApp {
                         let size = n.size;
                         d.child(
                             Button::new(SharedString::from(format!("del-{id}")))
-                                .xsmall()
+                                .small()
                                 .ghost()
                                 .icon(Icon::new(IconName::Trash))
                                 .tooltip("Move to Recycle Bin")
@@ -461,7 +461,7 @@ impl CharonApp {
             .collect()
     }
 
-    fn treemap(&mut self, scan: Arc<Scan>, cx: &mut Context<Self>) -> AnyElement {
+    fn treemap(&mut self, scan: Arc<Scan>, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let focus = self.analyzer.focus;
         let node = &scan.nodes[focus as usize];
@@ -498,15 +498,16 @@ impl CharonApp {
                     .child(
                         div()
                             .size_full()
-                            .rounded(px(4.))
+                            .rounded(px(6.))
                             .overflow_hidden()
-                            .p_1()
-                            .bg(if target.is_some() { block_color(i) } else { theme.muted })
+                            .px_2()
+                            .py(px(6.))
+                            .bg(if target.is_some() { ui::block_color(i, cx) } else { theme.muted })
                             .hover(|d| d.opacity(0.85))
-                            .text_color(gpui_kit::white())
+                            .text_color(theme.primary_foreground)
                             .when(label, |d| {
-                                d.child(div().text_xs().font_weight(FontWeight::MEDIUM).truncate().child(name.clone()))
-                                    .child(div().text_xs().opacity(0.8).child(fmt_size(*size)))
+                                d.child(div().text_size(ui::XS).font_weight(FontWeight::MEDIUM).truncate().child(name.clone()))
+                                    .child(div().text_size(ui::XS).opacity(0.8).child(fmt_size(*size)))
                             }),
                     )
                     .tooltip({
@@ -522,6 +523,7 @@ impl CharonApp {
         v_flex()
             .w(relative(0.40))
             .h_full()
+            .flex_none()
             .gap_2()
             .child(
                 h_flex()
@@ -529,7 +531,7 @@ impl CharonApp {
                     .items_center()
                     .child(
                         Button::new("tm-up")
-                            .xsmall()
+                            .small()
                             .ghost()
                             .icon(Icon::new(IconName::ArrowUp))
                             .tooltip("Up one folder")
@@ -540,11 +542,10 @@ impl CharonApp {
                                 }
                             })),
                     )
-                    .child(div().flex_1().min_w_0().truncate().text_sm().child(path.display().to_string()))
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(fmt_size(node.size))),
+                    .child(div().flex_1().min_w_0().truncate().text_size(ui::SM).child(path.display().to_string()))
+                    .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(fmt_size(node.size))),
             )
-            .child(div().relative().flex_1().min_h_0().rounded(theme.radius_lg).overflow_hidden().children(blocks))
-            .into_any_element()
+            .child(div().relative().flex_1().min_h_0().mb_4().children(blocks))
     }
 
     fn largest_files(&mut self, scan: Arc<Scan>, cx: &mut Context<Self>) -> AnyElement {
@@ -558,8 +559,8 @@ impl CharonApp {
         let header = h_flex()
             .gap_3()
             .items_center()
-            .child(div().w(px(320.)).child(gpui_kit::component::input::Input::new(&self.file_filter).prefix(Icon::new(IconName::Search).small()).cleanable(true)))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("{count} files · {}", fmt_size(shown))))
+            .child(ui::search_box(&self.file_filter))
+            .child(div().text_size(ui::SM).text_color(cx.theme().muted_foreground).child(format!("{count} files · {}", fmt_size(shown))))
             .when(!self.analyzer.picked.is_empty(), |d| {
                 let n = self.analyzer.picked.len();
                 d.child(Button::new("recycle-picked").small().primary().icon(Icon::new(IconName::Trash)).label(format!("Move {n} to Recycle Bin")).on_click(cx.listener(|this, _, window, cx| this.confirm_recycle_picked(window, cx))))
@@ -620,14 +621,14 @@ impl CharonApp {
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(div().truncate().text_sm().child(name))
-                                    .child(div().truncate().text_xs().text_color(theme.muted_foreground).child(folder)),
+                                    .child(div().truncate().text_size(ui::SM).child(name))
+                                    .child(div().truncate().text_size(ui::XS).text_color(theme.muted_foreground).child(folder)),
                             )
-                            .child(div().w(px(80.)).text_sm().text_right().child(fmt_size(f.size)))
+                            .child(div().w(px(80.)).text_size(ui::SM).text_right().child(fmt_size(f.size)))
                             .child({
                                 let path = path.clone();
                                 Button::new(SharedString::from(format!("lf-{i}")))
-                                    .xsmall()
+                                    .small()
                                     .ghost()
                                     .icon(Icon::new(IconName::ExternalLink))
                                     .tooltip("Show in Explorer")
@@ -636,7 +637,7 @@ impl CharonApp {
                             .child(div().w(px(22.)).when(charon_core::analyzer::can_delete(&path), |d| {
                                 d.child(
                                     Button::new(SharedString::from(format!("lfdel-{i}")))
-                                        .xsmall()
+                                        .small()
                                         .ghost()
                                         .icon(Icon::new(IconName::Trash))
                                         .tooltip("Move to Recycle Bin")
@@ -681,11 +682,11 @@ impl CharonApp {
                     .px_2()
                     .gap_3()
                     .items_center()
-                    .child(div().w(px(10.)).h(px(10.)).rounded_full().bg(block_color(i)))
-                    .child(div().w(px(160.)).truncate().text_sm().child(ext))
-                    .child(div().flex_1().h(px(6.)).rounded_full().bg(theme.secondary).child(div().h_full().rounded_full().bg(block_color(i)).w(relative(share.clamp(0.0, 1.0)))))
-                    .child(div().w(px(90.)).text_xs().text_color(theme.muted_foreground).text_right().child(format!("{} files", short_count(t.count))))
-                    .child(div().w(px(80.)).text_sm().text_right().child(fmt_size(t.bytes)))
+                    .child(div().size(px(10.)).rounded_full().bg(ui::block_color(i, cx)))
+                    .child(div().w(px(160.)).truncate().text_size(ui::SM).child(ext))
+                    .child(div().flex_1().child(ui::meter(share, ui::block_color(i, cx), cx)))
+                    .child(div().w(px(90.)).text_size(ui::XS).text_color(theme.muted_foreground).text_right().child(format!("{} files", short_count(t.count))))
+                    .child(div().w(px(80.)).text_size(ui::SM).text_right().child(fmt_size(t.bytes)))
                     .into_any_element()
             })
             .collect();
@@ -713,7 +714,7 @@ impl CharonApp {
                             IconName::ArrowLeftRight,
                             Button::new(SharedString::from(format!("sg-{i}")))
                                 .small()
-                                .primary()
+                                .outline()
                                 .label(match target { Some(t) => format!("Move to {t}:"), None => "Move".into() })
                                 .disabled(target.is_none() || !self.admin || self.busy())
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -736,21 +737,18 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .px_4()
-                    .py_3()
-                    .rounded(theme.radius_lg)
-                    .border_1()
-                    .border_color(theme.border)
+                    .px_3()
+                    .py_2()
                     .child(Icon::new(icon).text_color(theme.muted_foreground))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().font_weight(FontWeight::MEDIUM).child(s.title.clone()))
-                            .child(div().truncate().text_xs().text_color(theme.muted_foreground).child(s.path.display().to_string()))
-                            .child(div().text_xs().child(s.text.clone())),
+                            .child(div().text_size(ui::SM).font_weight(FontWeight::MEDIUM).child(s.title.clone()))
+                            .child(div().truncate().text_size(ui::XS).text_color(theme.muted_foreground).child(s.path.display().to_string()))
+                            .child(div().text_size(ui::XS).child(s.text.clone())),
                     )
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(fmt_size(s.size)))
+                    .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(fmt_size(s.size)))
                     .child(action)
             })
             .collect();
@@ -758,8 +756,8 @@ impl CharonApp {
             .flex_1()
             .min_h_0()
             .gap_3()
-            .child(div().text_sm().text_color(theme.muted_foreground).child(format!("{} could be freed here. Moves keep everything working through a link.", fmt_size(total))))
-            .child(div().id("suggestions").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)))
+            .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(format!("{} could be freed here. Moves keep everything working through a link.", fmt_size(total))))
+            .child(div().id("suggestions").flex_1().min_h_0().overflow_y_scroll().child(v_flex().children(ui::list_panel(rows, cx))))
             .into_any_element()
     }
 }

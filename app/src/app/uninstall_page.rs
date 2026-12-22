@@ -4,7 +4,7 @@ use super::*;
 use charon_core::appx::{self, StoreApp};
 use charon_core::uninstall::{self, InstalledApp, Leftover, LeftoverKind, Roots};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 
 pub(super) struct Review {
     title: String,
@@ -300,16 +300,16 @@ impl CharonApp {
         let needs_admin = !self.admin;
         let tab = self.uninstaller.tab;
         let tab_button = |id: &'static str, label: &'static str, t: UTab, cx: &mut Context<Self>| {
-            let b = Button::new(id).small().label(label);
-            let b = if tab == t { b.primary() } else { b.ghost() };
-            b.on_click(cx.listener(move |this, _, _, cx| {
+            let b = Button::new(id).label(label).on_click(cx.listener(move |this, _, _, cx| {
                 this.uninstaller.tab = t;
                 cx.notify();
-            }))
+            }));
+            (b, tab == t)
         };
-        let tabs = h_flex().gap_1().child(tab_button("ut-programs", "Programs", UTab::Programs, cx)).child(tab_button("ut-store", "Store apps", UTab::Store, cx));
+        let tabs = [tab_button("ut-programs", "Programs", UTab::Programs, cx), tab_button("ut-store", "Store apps", UTab::Store, cx)];
+        let tabs = ui::tab_strip(tabs, cx);
         if tab == UTab::Store {
-            let search = div().w(px(320.)).child(Input::new(&self.uninstaller.search).prefix(Icon::new(IconName::Search).small()).cleanable(true));
+            let search = ui::search_box(&self.uninstaller.search);
             return v_flex().flex_1().min_h_0().gap_3().child(tabs).child(search).child(self.store_view(cx)).into_any_element();
         }
         let q = self.uninstaller.query.to_lowercase();
@@ -328,7 +328,7 @@ impl CharonApp {
         }
         let sort = self.uninstaller.sort;
         let sort_button = |id: &'static str, label: &'static str, s: Sort, cx: &mut Context<Self>| {
-            let b = Button::new(id).xsmall().label(label);
+            let b = Button::new(id).small().label(label);
             let b = if sort == s { b.outline().selected(true) } else { b.ghost() };
             b.on_click(cx.listener(move |this, _, _, cx| {
                 this.uninstaller.sort = s;
@@ -338,7 +338,7 @@ impl CharonApp {
         let sorts = h_flex()
             .gap_1()
             .items_center()
-            .child(div().text_xs().text_color(theme.muted_foreground).child("Sort"))
+            .child(div().text_size(ui::XS).text_color(theme.muted_foreground).child("Sort"))
             .child(sort_button("us-name", "Name", Sort::Name, cx))
             .child(sort_button("us-size", "Size", Sort::Size, cx))
             .child(sort_button("us-new", "Newest", Sort::Newest, cx));
@@ -379,7 +379,7 @@ impl CharonApp {
                     .child(
                         Button::new(SharedString::from(format!("un-{id}")))
                             .small()
-                            .primary()
+                            .outline()
                             .label("Uninstall")
                             .icon(Icon::new(IconName::Trash))
                             .disabled(busy || needs_admin)
@@ -388,7 +388,7 @@ impl CharonApp {
                 let ticked = self.uninstaller.selected.contains(&id);
                 let key = id.clone();
                 h_flex()
-                    .gap_2()
+                    .pl_3()
                     .items_center()
                     .child(Checkbox::new(SharedString::from(format!("sel-{id}"))).checked(ticked).disabled(busy).on_change(cx.listener(move |this, v: &bool, _, cx| {
                         if *v {
@@ -417,8 +417,8 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(div().w(px(320.)).child(Input::new(&self.uninstaller.search).prefix(Icon::new(IconName::Search).small()).cleanable(true)))
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(if count == 1 { "1 app".to_string() } else { format!("{count} apps") }))
+                    .child(ui::search_box(&self.uninstaller.search))
+                    .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(if count == 1 { "1 app".to_string() } else { format!("{count} apps") }))
                     .when(picked > 0, |d| {
                         d.child(
                             Button::new("un-many")
@@ -433,13 +433,13 @@ impl CharonApp {
                     .child(div().flex_1())
                     .child(sorts),
             )
-            .child(div().id("app-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().when(rows.is_empty() && self.uninstaller.loaded, |d| {
+            .child(div().id("app-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().when(rows.is_empty() && self.uninstaller.loaded, |d| {
                 d.child(if self.uninstaller.query.is_empty() {
                     empty_state(IconName::PackageX, "No programs found", "Windows lists no installed programs here.", None, cx)
                 } else {
                     empty_state(IconName::Search, "No matches", format!("No installed app has \"{}\" in its name or publisher.", self.uninstaller.query), None, cx)
                 })
-            }).children(rows)))
+            }).children(ui::list_panel(rows, cx))))
             .into_any_element()
     }
 
@@ -483,8 +483,8 @@ impl CharonApp {
         let testing = test_root().is_some();
         let state = self.uninstaller.store.lock().unwrap().clone();
         match state {
-            None => v_flex().gap_2().child(Progress::new("store-load").loading(true)).child(div().text_sm().text_color(theme.muted_foreground).child("Listing Store apps…")).into_any_element(),
-            Some(Err(e)) => div().text_sm().text_color(theme.danger).child(e).into_any_element(),
+            None => v_flex().gap_2().child(Progress::new("store-load").loading(true)).child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Listing Store apps…")).into_any_element(),
+            Some(Err(e)) => div().text_size(ui::SM).text_color(theme.danger).child(e).into_any_element(),
             Some(Ok(apps)) => {
                 let q = self.uninstaller.query.to_lowercase();
                 let apps: Vec<StoreApp> = apps.into_iter().filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q) || a.package.to_lowercase().contains(&q)).collect();
@@ -507,7 +507,7 @@ impl CharonApp {
                     .flex_1()
                     .min_h_0()
                     .gap_3()
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(format!(
+                    .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(format!(
                         "{} Store apps · {unused} that most people never use are listed first. Windows' own parts aren't shown, so they can't be removed by mistake.",
                         apps.len()
                     )))
@@ -515,7 +515,7 @@ impl CharonApp {
                         let picks: Vec<StoreApp> = apps.iter().filter(|a| a.often_unused).cloned().collect();
                         d.child(h_flex().child(Button::new("store-debloat").small().primary().icon(Icon::new(IconName::Trash)).label(format!("Remove the {unused} often-unused apps")).disabled(busy || testing).on_click(cx.listener(move |this, _, window, cx| this.confirm_debloat(picks.clone(), window, cx)))))
                     })
-                    .child(div().id("store-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)))
+                    .child(div().id("store-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().children(ui::list_panel(rows, cx))))
                     .into_any_element()
             }
         }
@@ -526,7 +526,7 @@ impl CharonApp {
         let r = self.uninstaller.review.as_ref().unwrap();
         let chosen = r.items.iter().filter(|(_, on)| *on).count();
         let bytes: u64 = r.items.iter().filter(|(_, on)| *on).map(|(l, _)| l.bytes).sum();
-        let mut head = v_flex().gap_1().child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(format!("Leftovers of {}", r.title)));
+        let mut head = v_flex().gap_1().child(div().text_size(ui::MD).font_weight(FontWeight::SEMIBOLD).child(format!("Leftovers of {}", r.title)));
         if r.still_installed {
             head = head.child(self.banner(IconName::TriangleAlert, "This program still seems to be installed. Removing its files will stop it from working.", cx));
         }
@@ -545,11 +545,8 @@ impl CharonApp {
                     .w_full()
                     .gap_3()
                     .items_center()
-                    .px_4()
+                    .px_3()
                     .py_2()
-                    .rounded(theme.radius_lg)
-                    .border_1()
-                    .border_color(theme.border)
                     .child(Checkbox::new(SharedString::from(format!("lo-{i}"))).checked(*on).on_change(cx.listener(move |this, v: &bool, _, cx| {
                         if let Some(r) = this.uninstaller.review.as_mut() {
                             r.items[i].1 = *v;
@@ -561,10 +558,10 @@ impl CharonApp {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().truncate().text_sm().child(l.path.clone()))
-                            .child(div().text_xs().text_color(theme.muted_foreground).child(l.reason.clone())),
+                            .child(div().truncate().text_size(ui::SM).child(l.path.clone()))
+                            .child(div().text_size(ui::XS).text_color(theme.muted_foreground).child(l.reason.clone())),
                     )
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(size))
+                    .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(size))
                     .into_any_element()
             })
             .collect();
@@ -577,7 +574,7 @@ impl CharonApp {
             .child(if empty {
                 div().py_6().text_color(theme.muted_foreground).child("Nothing left behind.").into_any_element()
             } else {
-                div().id("leftovers").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().children(rows)).into_any_element()
+                div().id("leftovers").flex_1().min_h_0().overflow_y_scroll().child(v_flex().children(ui::list_panel(rows, cx))).into_any_element()
             })
             .child(
                 h_flex()

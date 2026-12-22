@@ -120,6 +120,24 @@ pub fn focus_running_instance() -> bool {
     true
 }
 
+/// Tints this process' own title bars (Windows 11; older versions ignore it).
+pub fn set_caption_color([r, g, b]: [u8; 3], dark: bool) {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::EnumThreadWindows;
+    unsafe extern "system" fn tint(hwnd: HWND, colors: LPARAM) -> i32 {
+        let [color, dark] = unsafe { *(colors as *const [u32; 2]) };
+        unsafe {
+            DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR as u32, (&raw const color).cast(), 4);
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&raw const dark).cast(), 4);
+        }
+        1
+    }
+    let colors = [u32::from_le_bytes([r, g, b, 0]), dark as u32];
+    unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(tint), (&raw const colors) as LPARAM) };
+}
+
 /// Marks this process as the open Charon for as long as it runs.
 pub fn claim_single_instance() {
     let name = wide(INSTANCE_MUTEX);

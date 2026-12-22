@@ -114,7 +114,7 @@ impl CharonApp {
                 .border_color(theme.primary.opacity(0.5))
                 .bg(theme.primary.opacity(0.06))
                 .child(Icon::new(IconName::CircleArrowUp).text_color(theme.primary))
-                .child(div().flex_1().min_w_0().text_sm().child(format!("Charon {} is out. You have {}.", r.version, env!("CARGO_PKG_VERSION"))))
+                .child(div().flex_1().min_w_0().text_size(ui::SM).child(format!("Charon {} is out. You have {}.", r.version, env!("CARGO_PKG_VERSION"))))
                 .child(Button::new("self-update").small().primary().label("Update").disabled(self.busy()).on_click(cx.listener(move |this, _, window, cx| this.confirm_self_update(one.clone(), window, cx))))
                 .child(Button::new("self-update-later").small().ghost().label("Later").on_click(cx.listener(|this, _, _, cx| {
                     this.selfupdate.dismissed = true;
@@ -142,7 +142,7 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(v_flex().flex_1().min_w_0().child(div().text_sm().child("Check for updates automatically")).child(div().text_xs().text_color(theme.muted_foreground).child("Once a day when Charon starts. Nothing is installed without asking you.")))
+                    .child(v_flex().flex_1().min_w_0().child(div().text_size(ui::SM).child("Check for updates automatically")).child(div().text_size(ui::XS).text_color(theme.muted_foreground).child("Once a day when Charon starts. Nothing is installed without asking you.")))
                     .child(gpui_kit::component::switch::Switch::new("self-update-auto").checked(auto_on()).on_change(cx.listener(|_, v: &bool, _, cx| {
                         set_auto(*v);
                         cx.notify();
@@ -152,7 +152,7 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(div().text_sm().child(format!("Version {}", env!("CARGO_PKG_VERSION"))))
+                    .child(div().text_size(ui::SM).child(format!("Version {}", env!("CARGO_PKG_VERSION"))))
                     .child(Button::new("self-update-check").small().outline().icon(Icon::new(IconName::RefreshCw)).label("Check now").disabled(matches!(state, UpdState::Checking) || testing).on_click(cx.listener(|this, _, _, cx| {
                         this.check_self_update();
                         cx.notify();
@@ -161,7 +161,7 @@ impl CharonApp {
                         let UpdState::Available(r) = state.clone() else { unreachable!() };
                         d.child(Button::new("self-update-now").small().primary().label("Update").disabled(self.busy()).on_click(cx.listener(move |this, _, window, cx| this.confirm_self_update(r.clone(), window, cx))))
                     })
-                    .child(div().text_xs().text_color(if matches!(state, UpdState::Failed(_)) { theme.danger } else { theme.muted_foreground }).child(status)),
+                    .child(div().text_size(ui::XS).text_color(if matches!(state, UpdState::Failed(_)) { theme.danger } else { theme.muted_foreground }).child(status)),
             )
             .into_any_element()
     }

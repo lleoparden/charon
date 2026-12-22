@@ -65,7 +65,7 @@ impl CharonApp {
         let hit = hash::matches(&digests, &wanted);
 
         let rows: Vec<AnyElement> = match &result {
-            None => vec![v_flex().gap_2().child(Progress::new("hash-wait").loading(true)).child(div().text_sm().text_color(theme.muted_foreground).child("Reading the file…")).into_any_element()],
+            None => vec![v_flex().gap_2().child(Progress::new("hash-wait").loading(true)).child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Reading the file…")).into_any_element()],
             Some(list) => list
                 .iter()
                 .map(|(algo, r)| {
@@ -81,9 +81,9 @@ impl CharonApp {
                         .rounded(theme.radius_lg)
                         .border_1()
                         .border_color(if matched { theme.success } else { theme.border })
-                        .child(div().w(px(72.)).flex_none().text_sm().font_weight(FontWeight::MEDIUM).child(name))
-                        .child(div().flex_1().min_w_0().text_sm().font_family("Consolas").text_color(if r.is_ok() { theme.foreground } else { theme.danger }).child(value))
-                        .when(matched, |d| d.child(div().text_sm().text_color(theme.success).child("Matches")))
+                        .child(div().w(px(72.)).flex_none().text_size(ui::SM).font_weight(FontWeight::MEDIUM).child(name))
+                        .child(div().flex_1().min_w_0().text_size(ui::SM).font_family(theme.mono_font_family.clone()).text_color(if r.is_ok() { theme.foreground } else { theme.danger }).child(value))
+                        .when(matched, |d| d.child(div().text_size(ui::SM).text_color(theme.success).child("Matches")))
                         .when(r.is_ok(), |d| {
                             d.child(Button::new(SharedString::from(format!("copy-{algo}"))).small().ghost().icon(Icon::new(IconName::Copy)).tooltip("Copy").on_click(move |_, window, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
@@ -95,15 +95,15 @@ impl CharonApp {
                 .collect(),
         };
         let verdict = (!wanted.is_empty() && result.is_some()).then(|| match hit {
-            Some(a) => div().text_sm().text_color(theme.success).child(format!("It matches the {} checksum: this is the file the publisher released.", a.replace("SHA", "SHA-"))),
-            None => div().text_sm().text_color(theme.danger).child("No match. The file may be damaged or different from the one published; don't run it."),
+            Some(a) => div().text_size(ui::SM).text_color(theme.success).child(format!("It matches the {} checksum: this is the file the publisher released.", a.replace("SHA", "SHA-"))),
+            None => div().text_size(ui::SM).text_color(theme.danger).child("No match. The file may be damaged or different from the one published; don't run it."),
         });
         v_flex()
             .gap_3()
-            .child(h_flex().gap_3().items_center().child(pick).child(v_flex().min_w_0().child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())).child(div().text_xs().text_color(theme.muted_foreground).truncate().child(format!("{size}  ·  {}", file.display())))))
+            .child(h_flex().gap_3().items_center().child(pick).child(v_flex().min_w_0().child(div().text_size(ui::SM).font_weight(FontWeight::MEDIUM).truncate().child(file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())).child(div().text_size(ui::XS).text_color(theme.muted_foreground).truncate().child(format!("{size}  ·  {}", file.display())))))
             .child(div().max_w(px(640.)).child(Input::new(&self.hasher.expected).prefix(Icon::new(IconName::ShieldCheck).small()).cleanable(true)))
             .children(verdict)
-            .child(v_flex().gap_2().children(rows))
+            .child(v_flex().children(ui::list_panel(rows, cx)))
             .into_any_element()
     }
 }

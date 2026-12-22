@@ -41,6 +41,7 @@ fn main() {
     }
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(|cx| {
         gpui_kit::init(cx);
+        app::ui::init(cx);
         app::apply_theme(&app::saved_theme(), cx);
         let options = WindowOptions {
             window_bounds: Some(app::saved_window_bounds(cx).unwrap_or_else(|| WindowBounds::centered(None, size(px(1060.), px(720.)), cx))),

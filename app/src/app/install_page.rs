@@ -4,7 +4,7 @@ use super::*;
 use charon_core::install::{self, APPS, TEMPLATES};
 use gpui_kit::component::checkbox::Checkbox;
 use charon_core::install::Found;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use std::collections::BTreeSet;
 
 pub(super) struct Installer {
@@ -191,7 +191,7 @@ impl CharonApp {
         let (busy, testing) = (self.busy(), test_root().is_some());
         let installed: Vec<&str> = match self.installer.installed.lock().unwrap().clone() {
             Some(Ok(v)) => v,
-            Some(Err(e)) => return div().text_sm().text_color(theme.danger).child(e).into_any_element(),
+            Some(Err(e)) => return div().text_size(ui::SM).text_color(theme.danger).child(e).into_any_element(),
             None => Vec::new(),
         };
         let checking = self.installer.installed.lock().unwrap().is_none();
@@ -234,38 +234,26 @@ impl CharonApp {
                                 cx.notify();
                             })),
                     )
-                    .child(div().flex_1().text_sm().child(name))
-                    .when(have, |d| d.child(div().text_xs().text_color(theme.muted_foreground).child("Installed")))
+                    .child(div().flex_1().text_size(ui::SM).child(name))
+                    .when(have, |d| d.child(div().text_size(ui::XS).text_color(theme.muted_foreground).child("Installed")))
             });
-            v_flex()
-                .gap_1()
-                .p_4()
-                .rounded(theme.radius_lg)
-                .border_1()
-                .border_color(theme.border)
-                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(g.to_uppercase()))
+            ui::panel(g, cx)
                 .children(rows)
         });
 
         let found = self.installer.found.lock().unwrap().clone();
         let results: Option<AnyElement> = found.map(|f| match f {
-            None => v_flex().gap_2().child(Progress::new("search-wait").loading(true)).child(div().text_sm().text_color(theme.muted_foreground).child("Searching winget…")).into_any_element(),
-            Some(Err(e)) => div().text_sm().text_color(theme.danger).child(e).into_any_element(),
+            None => v_flex().gap_2().child(Progress::new("search-wait").loading(true)).child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Searching winget…")).into_any_element(),
+            Some(Err(e)) => div().text_size(ui::SM).text_color(theme.danger).child(e).into_any_element(),
             Some(Ok(list)) if list.is_empty() => empty_state(IconName::Search, "No apps found", "winget has nothing by that name. Try a shorter or different name.", None, cx),
-            Some(Ok(list)) => v_flex()
-                .gap_1()
-                .p_4()
-                .rounded(theme.radius_lg)
-                .border_1()
-                .border_color(theme.border)
-                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(format!("{} FOUND", list.len())))
+            Some(Ok(list)) => ui::panel(format!("{} FOUND", list.len()), cx)
                 .children(list.into_iter().take(30).enumerate().map(|(i, f)| {
                     let one = f.clone();
                     h_flex()
                         .gap_3()
                         .items_center()
                         .py_1()
-                        .child(v_flex().flex_1().min_w_0().child(div().text_sm().truncate().child(f.name.clone())).child(div().text_xs().text_color(theme.muted_foreground).child(format!("{}  ·  {}", f.id, f.version))))
+                        .child(v_flex().flex_1().min_w_0().child(div().text_size(ui::SM).truncate().child(f.name.clone())).child(div().text_size(ui::XS).text_color(theme.muted_foreground).child(format!("{}  ·  {}", f.id, f.version))))
                         .child(Button::new(SharedString::from(format!("found-{i}"))).small().outline().label("Install").disabled(busy || testing).on_click(cx.listener(move |this, _, window, cx| this.confirm_install_found(one.clone(), window, cx))))
                 }))
                 .into_any_element(),
@@ -276,8 +264,8 @@ impl CharonApp {
             .flex_1()
             .min_h_0()
             .gap_3()
-            .child(div().text_sm().text_color(theme.muted_foreground).child("Start with a set, or tick apps one by one. Each comes straight from its maker through winget."))
-            .child(div().w(px(420.)).child(Input::new(&self.installer.search).prefix(Icon::new(IconName::Search).small()).cleanable(true)))
+            .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Start with a set, or tick apps one by one. Each comes straight from its maker through winget."))
+            .child(ui::search_box(&self.installer.search))
             .child(templates)
             .child(
                 h_flex()
@@ -290,8 +278,8 @@ impl CharonApp {
                     }))))
                     .child(Button::new("list-save").small().ghost().icon(Icon::new(IconName::Save)).label("Save my app list").tooltip("Save every installed app to a file, for a new PC").disabled(busy).on_click(cx.listener(|this, _, _, cx| this.save_app_list(cx))))
                     .child(Button::new("list-load").small().ghost().icon(Icon::new(IconName::FolderOpen)).label("Install from a list").disabled(busy || testing).on_click(cx.listener(|this, _, window, cx| this.pick_app_list(window, cx))))
-                    .when(checking, |d| d.child(div().text_xs().text_color(theme.muted_foreground).child("Checking what's already installed…")))
-                    .when(testing, |d| d.child(div().text_xs().text_color(theme.muted_foreground).child("Installing is off in test mode."))),
+                    .when(checking, |d| d.child(div().text_size(ui::XS).text_color(theme.muted_foreground).child("Checking what's already installed…")))
+                    .when(testing, |d| d.child(div().text_size(ui::XS).text_color(theme.muted_foreground).child("Installing is off in test mode."))),
             )
             .child(div().id("install-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_3().pb_4().children(results).children(cards)))
             .into_any_element()

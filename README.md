@@ -6,7 +6,7 @@
 [Download](https://github.com/lleoparden/charon/releases/latest) ·
 [Report a problem](https://github.com/lleoparden/charon/issues)
 
-![Charon's Disk Analyzer](docs/shot-analyzer.png)
+![Charon's Disk Analyzer](docs/app/analyzer.webp)
 
 Charon moves a program's folder to another drive and leaves a link (an NTFS junction)
 at the old place, so Windows, shortcuts, updaters and uninstallers keep working. Around
@@ -69,7 +69,8 @@ cargo build --release          # target\release\charon.exe
 cargo test --workspace         # engine and UI helper tests
 ```
 
-Needs Rust 1.100+ and the MSVC build tools. The UI uses [GPUI Kit](https://gpui-kit.com).
+Needs Rust 1.100+ and the MSVC build tools. The UI uses [GPUI Kit](https://gpui-kit.com), the
+[Catppuccin](https://catppuccin.com) colours and the [Inter](https://rsms.me/inter/) font.
 
 Set `CHARON_TEST_ROOT=<folder>` to run against dummy data: Programs lists only that folder, the
 Uninstaller and Startup show only "Charon Dummy" entries, Cleanup and Tweaks use test targets,

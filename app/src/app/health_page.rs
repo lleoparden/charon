@@ -73,14 +73,7 @@ impl CharonApp {
     }
 
     fn card(&self, title: &str, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme();
-        v_flex()
-            .gap_2()
-            .p_4()
-            .rounded(theme.radius_lg)
-            .border_1()
-            .border_color(theme.border)
-            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(theme.muted_foreground).child(title.to_uppercase()))
+        ui::panel(title, cx)
     }
 
     fn sparkline(values: &VecDeque<f32>, color: Hsla, track: Hsla) -> Div {
@@ -107,7 +100,7 @@ impl CharonApp {
             .gap_3()
             .items_center()
             .child(Icon::new(icon).text_color(color))
-            .child(div().flex_1().text_sm().child(f.text.clone()))
+            .child(div().flex_1().min_w_0().text_size(ui::SM).child(f.text.clone()))
             .children(target.map(|(page, label)| {
                 Button::new(SharedString::from(format!("finding-{i}"))).small().outline().label(label).on_click(cx.listener(move |this, _, _, cx| {
                     this.page = page;
@@ -127,7 +120,7 @@ impl CharonApp {
         drop(slow);
         let mem_pct = s.mem_used as f32 * 100. / s.mem_total.max(1) as f32;
         let big = |t: String| div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(t);
-        let small = |t: String| div().text_xs().text_color(theme.muted_foreground).truncate().child(t);
+        let small = |t: String| div().text_size(ui::XS).text_color(theme.muted_foreground).truncate().child(t);
 
         let cpu = self
             .card("Processor", cx)
@@ -219,11 +212,11 @@ impl CharonApp {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_sm().truncate().child(d.name.clone()))
+                            .child(div().text_size(ui::SM).truncate().child(d.name.clone()))
                             .child(small([format!("{} {}", d.media, d.bus).trim().to_string(), fmt_size(d.size)].into_iter().chain(extra.clone()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ")))
                             .when(!more.is_empty(), |c| c.child(small(more.join(" · ")))),
                     )
-                    .child(div().text_sm().text_color(color).child(d.health.clone())),
+                    .child(div().text_size(ui::SM).text_color(color).child(d.health.clone())),
             );
         }
         for dr in &drives {
@@ -233,15 +226,15 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(div().w(px(140.)).text_sm().truncate().child(if dr.label.is_empty() { format!("{}:", dr.letter) } else { format!("{}: {}", dr.letter, dr.label) }))
-                    .child(div().flex_1().h(px(6.)).rounded_full().bg(theme.secondary).child(div().h_full().rounded_full().bg(if pct > 0.9 { theme.warning } else { theme.primary }).w(relative(pct))))
-                    .child(div().w(px(170.)).text_xs().text_right().text_color(theme.muted_foreground).child(format!("{} free of {}", fmt_size(dr.free), fmt_size(dr.total)))),
+                    .child(div().w(px(140.)).text_size(ui::SM).truncate().child(if dr.label.is_empty() { format!("{}:", dr.letter) } else { format!("{}: {}", dr.letter, dr.label) }))
+                    .child(div().flex_1().child(ui::meter(pct, if pct > 0.9 { theme.warning } else { theme.primary }, cx)))
+                    .child(div().w(px(170.)).text_size(ui::XS).text_right().text_color(theme.muted_foreground).child(format!("{} free of {}", fmt_size(dr.free), fmt_size(dr.total)))),
             );
         }
 
         let mut gfx = self.card("Graphics", cx).flex_1();
         for g in &gpus {
-            gfx = gfx.child(v_flex().child(div().text_sm().child(g.name.clone())).child(small(format!("driver {}", g.driver))));
+            gfx = gfx.child(v_flex().child(div().text_size(ui::SM).child(g.name.clone())).child(small(format!("driver {}", g.driver))));
         }
         let power = battery.map(|b| {
             let mut c = self.card("Battery", cx).flex_1().child(big(format!("{}%", b.charge)));
@@ -258,7 +251,7 @@ impl CharonApp {
         }
         ranked.truncate(8);
         let toggle = |id: &'static str, label: &'static str, cpu: bool, cx: &mut Context<Self>| {
-            let b = Button::new(id).xsmall().label(label);
+            let b = Button::new(id).small().label(label);
             let b = if by_cpu == cpu { b.outline().selected(true) } else { b.ghost() };
             b.on_click(cx.listener(move |this, _, _, cx| {
                 this.health.by_cpu = cpu;
@@ -273,11 +266,11 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(div().flex_1().min_w_0().truncate().text_sm().child(if g.pids.len() > 1 { format!("{} ({} processes)", g.name, g.pids.len()) } else { g.name.clone() }))
-                    .child(div().w(px(70.)).text_xs().text_right().text_color(theme.muted_foreground).child(format!("{:.1}% CPU", g.cpu)))
-                    .child(div().w(px(80.)).text_sm().text_right().child(fmt_size(g.memory)))
+                    .child(div().flex_1().min_w_0().truncate().text_size(ui::SM).child(if g.pids.len() > 1 { format!("{} ({} processes)", g.name, g.pids.len()) } else { g.name.clone() }))
+                    .child(div().w(px(70.)).text_size(ui::XS).text_right().text_color(theme.muted_foreground).child(format!("{:.1}% CPU", g.cpu)))
+                    .child(div().w(px(80.)).text_size(ui::SM).text_right().child(fmt_size(g.memory)))
                     .child(div().w(px(84.)).flex().justify_end().when(!g.protected && test_root().is_none(), |d| {
-                        d.child(Button::new(SharedString::from(format!("end-{i}-{}", g.name))).xsmall().ghost().label("End task").on_click(cx.listener(move |this, _, window, cx| this.confirm_end(group.clone(), window, cx))))
+                        d.child(Button::new(SharedString::from(format!("end-{i}-{}", g.name))).small().ghost().label("End task").on_click(cx.listener(move |this, _, window, cx| this.confirm_end(group.clone(), window, cx))))
                     })),
             );
         }
@@ -291,7 +284,7 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(v_flex().flex_1().min_w_0().child(div().text_sm().child(t.name)).child(div().text_xs().text_color(theme.muted_foreground).child(format!("{} Takes {}.", t.about, t.takes))))
+                    .child(v_flex().flex_1().min_w_0().child(div().text_size(ui::SM).child(t.name)).child(div().text_size(ui::XS).text_color(theme.muted_foreground).child(format!("{} Takes {}.", t.about, t.takes))))
                     .child(Button::new(SharedString::from(format!("repair-{}", t.id))).small().outline().label(if t.admin && !self.admin { "Needs admin" } else { "Run" }).disabled(locked || self.busy()).on_click(cx.listener(move |this, _, window, cx| this.confirm_repair(tool.clone(), window, cx)))),
             );
         }

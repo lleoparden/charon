@@ -69,8 +69,8 @@ impl CharonApp {
         let state = self.updates.list.lock().unwrap().clone();
         let ignored = load_ignored();
         let body: AnyElement = match state {
-            None => v_flex().gap_2().child(Progress::new("upd-check").loading(true)).child(div().text_sm().text_color(theme.muted_foreground).child("Asking winget which apps have updates…")).into_any_element(),
-            Some(Err(e)) => div().text_sm().text_color(theme.danger).child(e).into_any_element(),
+            None => v_flex().gap_2().child(Progress::new("upd-check").loading(true)).child(div().text_size(ui::SM).text_color(theme.muted_foreground).child("Asking winget which apps have updates…")).into_any_element(),
+            Some(Err(e)) => div().text_size(ui::SM).text_color(theme.danger).child(e).into_any_element(),
             Some(Ok(list)) if list.iter().all(|u| ignored.contains(&u.id)) => v_flex()
                 .gap_2()
                 .child(empty_state(IconName::CircleCheck, if list.is_empty() { "Everything is up to date" } else { "Everything else is up to date" }, "winget found no newer versions of your apps.", None, cx))
@@ -126,7 +126,7 @@ impl CharonApp {
                         h_flex()
                             .gap_3()
                             .items_center()
-                            .child(div().text_sm().text_color(theme.muted_foreground).child(format!(
+                            .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(format!(
                                 "{} apps have updates{}",
                                 list.len(),
                                 if hidden > 0 { format!(" · {hidden} ignored") } else { String::new() }
@@ -145,7 +145,7 @@ impl CharonApp {
                                 cx.notify();
                             }))),
                     )
-                    .child(div().id("upd-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows)))
+                    .child(div().id("upd-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().children(ui::list_panel(rows, cx))))
                     .into_any_element()
             }
         };

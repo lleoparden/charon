@@ -66,8 +66,8 @@ impl CharonApp {
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(t.name))
-                        .child(div().text_xs().text_color(theme.muted_foreground).child(t.about)),
+                        .child(div().text_size(ui::SM).font_weight(FontWeight::MEDIUM).child(t.name))
+                        .child(div().text_size(ui::XS).text_color(theme.muted_foreground).child(t.about)),
                 )
                 .child(Switch::new(SharedString::from(format!("tw-{}", t.id))).checked(*on).on_change(cx.listener(move |this, v: &bool, _, cx| this.flip_tweak(i, *v, cx))))
                 .into_any_element();
@@ -79,13 +79,7 @@ impl CharonApp {
         let mut cards: Vec<AnyElement> = groups
             .into_iter()
             .map(|(name, rows)| {
-                v_flex()
-                    .gap_1()
-                    .p_4()
-                    .rounded(theme.radius_lg)
-                    .border_1()
-                    .border_color(theme.border)
-                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(theme.muted_foreground).child(name.to_uppercase()))
+                ui::panel(name, cx)
                     .children(rows)
                     .into_any_element()
             })
@@ -107,14 +101,8 @@ impl CharonApp {
             })
             .collect();
         cards.push(
-            v_flex()
-                .gap_2()
-                .p_4()
-                .rounded(theme.radius_lg)
-                .border_1()
-                .border_color(theme.border)
-                .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(theme.muted_foreground).child("POWER PLAN"))
-                .child(div().text_xs().text_color(theme.muted_foreground).child("High performance keeps the processor at full speed: snappier, but uses more power. Balanced is best for most PCs."))
+            ui::panel("Power plan", cx)
+                .child(div().text_size(ui::XS).text_color(theme.muted_foreground).child("High performance keeps the processor at full speed: snappier, but uses more power. Balanced is best for most PCs."))
                 .child(h_flex().gap_2().flex_wrap().children(plans))
                 .into_any_element(),
         );
@@ -125,18 +113,18 @@ impl CharonApp {
             .child({
                 let on = self.tweaks.list.iter().filter(|(_, on)| *on).count();
                 let debloat_left = self.tweaks.list.iter().filter(|(t, on)| !*on && is_debloat(t)).count();
-                h_flex().gap_3().items_center().child(div().text_sm().text_color(theme.muted_foreground).child(format!("{on} of {} on", self.tweaks.list.len()))).child(Button::new("tweaks-debloat").small().primary().icon(Icon::new(IconName::Sparkles)).label("Debloat").tooltip("Turn on every ad, privacy and AI tweak").disabled(debloat_left == 0).on_click(cx.listener(|this, _, window, cx| this.confirm_debloat_tweaks(window, cx)))).child(Button::new("tweaks-reset").small().ghost().label("Turn all off").disabled(on == 0).on_click(cx.listener(|this, _, window, cx| this.confirm_reset_tweaks(window, cx))))
+                h_flex().gap_3().items_center().child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(format!("{on} of {} on", self.tweaks.list.len()))).child(Button::new("tweaks-debloat").small().primary().icon(Icon::new(IconName::Sparkles)).label("Debloat").tooltip("Turn on every ad, privacy and AI tweak").disabled(debloat_left == 0).on_click(cx.listener(|this, _, window, cx| this.confirm_debloat_tweaks(window, cx)))).child(Button::new("tweaks-reset").small().ghost().label("Turn all off").disabled(on == 0).on_click(cx.listener(|this, _, window, cx| this.confirm_reset_tweaks(window, cx))))
             })
             .child(div().id("tweaks").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_3().pb_4().children(cards)))
             // Notices go below the list so switches never jump under the pointer.
-            .children(self.tweaks.error.clone().map(|e| div().text_sm().text_color(theme.danger).child(e)))
+            .children(self.tweaks.error.clone().map(|e| div().text_size(ui::SM).text_color(theme.danger).child(e)))
             .when(self.tweaks.restart_hint, |d| {
                 d.child(
                     h_flex()
                         .gap_3()
                         .items_center()
                         .pb_4()
-                        .child(div().flex_1().text_sm().child("Some changes show after Explorer restarts."))
+                        .child(div().flex_1().text_size(ui::SM).child("Some changes show after Explorer restarts."))
                         .child(Button::new("restart-explorer").small().outline().label("Restart Explorer").on_click(cx.listener(|this, _, window, cx| this.confirm_restart_explorer(window, cx)))),
                 )
             })

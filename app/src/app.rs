@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+pub mod ui;
 mod analyzer_page;
 mod uninstall_page;
 mod cleanup_page;
@@ -164,6 +165,10 @@ pub struct CharonApp {
     selfupdate: selfupdate_page::SelfUpdate,
     hasher: hash_page::Hasher,
     ctxmenu: ctxmenu_page::CtxMenu,
+    /// Title bar colour last given to Windows.
+    caption: Option<Hsla>,
+    /// The window is too narrow for two columns side by side.
+    narrow: bool,
     /// Window place last written to window.txt.
     saved_bounds: String,
     tweaks: tweaks_page::Tweaks,
@@ -178,7 +183,7 @@ pub struct CharonApp {
 pub fn fmt_size(b: u64) -> String {
     const K: f64 = 1024.0;
     let f = b as f64;
-    if f >= 10.0 * K * K * K * K {
+    if f >= 1000.0 * K * K * K {
         format!("{:.1} TB", f / (K * K * K * K))
     } else if f >= K * K * K {
         format!("{:.1} GB", f / (K * K * K))
@@ -201,14 +206,20 @@ fn theme_file() -> PathBuf {
     std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default().join(r"Charon\theme.txt")
 }
 
-/// "system", "light" or "dark".
+/// The mode ("system", "light" or "dark"), then the colours: "dark Moss".
 pub fn saved_theme() -> String {
-    std::fs::read_to_string(theme_file()).map(|s| s.trim().to_string()).unwrap_or_else(|_| "system".into())
+    std::fs::read_to_string(theme_file()).map(|s| s.trim().to_string()).unwrap_or_else(|_| "dark".into())
+}
+
+fn split_theme(choice: &str) -> (&str, &str) {
+    choice.split_once(' ').unwrap_or((choice, ui::THEMES[0].0))
 }
 
 pub fn apply_theme(choice: &str, cx: &mut App) {
     use gpui_kit::component::{Theme, ThemeMode};
-    match choice {
+    let (mode, colors) = split_theme(choice);
+    ui::use_colors(colors, cx);
+    match mode {
         "light" => Theme::change(ThemeMode::Light, None, cx),
         "dark" => Theme::change(ThemeMode::Dark, None, cx),
         _ => Theme::sync_system_appearance(None, cx),
@@ -302,6 +313,8 @@ impl CharonApp {
             selfupdate: Default::default(),
             hasher: hash_page::Hasher::new(window, cx),
             ctxmenu: Default::default(),
+            caption: None,
+            narrow: false,
             saved_bounds: String::new(),
             tweaks: Default::default(),
             dupes: Default::default(),
@@ -349,6 +362,13 @@ impl CharonApp {
                 _ => {}
             }
             cx.notify();
+        }
+        // The title bar belongs to Windows; tint it so the window reads as one surface.
+        let shell = cx.theme().sidebar;
+        if self.caption != Some(shell) {
+            let c = Rgba::from(shell);
+            charon_core::set_caption_color([c.r, c.g, c.b].map(|v| (v * 255.).round() as u8), cx.theme().is_dark());
+            self.caption = Some(shell);
         }
         if let Some(t) = bounds_text(window.window_bounds()).filter(|t| *t != self.saved_bounds) {
             let _ = std::fs::create_dir_all(window_file().parent().unwrap());
@@ -658,7 +678,9 @@ impl CharonApp {
     // ---------- rendering ----------
 
     fn nav_item(&self, label: &'static str, icon: IconName, page: Page, cx: &mut Context<Self>) -> SidebarMenuItem {
-        SidebarMenuItem::new(label).id(label).icon(icon).active(self.page == page).on_click(cx.listener(move |this, _, _, cx| {
+        let on = self.page == page;
+        let icon = Icon::new(icon).small().when(on, |i| i.text_color(cx.theme().link));
+        SidebarMenuItem::new(label).id(label).icon(icon).active(on).on_click(cx.listener(move |this, _, _, cx| {
             this.page = page;
             this.refresh();
             cx.notify();
@@ -669,10 +691,11 @@ impl CharonApp {
         let theme = cx.theme();
         let system = self.drives.iter().find(|d| d.letter == 'C');
         Sidebar::new("nav")
-            .w(px(232.))
+            .w(px(224.))
             .header(
                 SidebarHeader::new().child(
                     h_flex()
+                        .w_full()
                         .gap_2()
                         .items_center()
                         .child(
@@ -680,17 +703,31 @@ impl CharonApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .size_8()
+                                .flex_none()
+                                .size(px(34.))
                                 .rounded(theme.radius)
                                 .bg(theme.primary)
                                 .text_color(theme.primary_foreground)
                                 .child(Icon::new(IconName::Sailboat)),
                         )
-                        .child(v_flex().child(div().font_weight(FontWeight::SEMIBOLD).child("Charon")).child(div().text_xs().text_color(theme.muted_foreground).child("Free up your C: drive"))),
+                        .child(div().flex_1().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child("Charon"))
+                        .child({
+                            let dark = theme.is_dark();
+                            Button::new("light-dark")
+                                .small()
+                                .ghost()
+                                .icon(Icon::new(if dark { IconName::Sun } else { IconName::Moon }))
+                                .tooltip(if dark { "Light theme" } else { "Dark theme" })
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    let saved = saved_theme();
+                                    save_theme(&format!("{} {}", if dark { "light" } else { "dark" }, split_theme(&saved).1), cx);
+                                    cx.notify();
+                                }))
+                        }),
                 ),
             )
             .child(
-                SidebarGroup::new("Storage").child(SidebarMenu::new().children([
+                SidebarGroup::new("Storage").child(SidebarMenu::new().gap(px(2.)).children([
                     self.nav_item("Programs", IconName::Package, Page::Programs, cx),
                     self.nav_item("Epic Games", IconName::Gamepad2, Page::Games, cx),
                     self.nav_item("Moved", IconName::ArrowLeftRight, Page::Moved, cx),
@@ -700,13 +737,13 @@ impl CharonApp {
                     self.nav_item("Cleanup", IconName::Sparkles, Page::Cleanup, cx),
                 ])),
             )
-            .child(SidebarGroup::new("Apps").child(SidebarMenu::new().children([
+            .child(SidebarGroup::new("Apps").child(SidebarMenu::new().gap(px(2.)).children([
                 self.nav_item("Uninstaller", IconName::PackageX, Page::Uninstaller, cx),
                 self.nav_item("Startup", IconName::Rocket, Page::Startup, cx),
                 self.nav_item("Updates", IconName::CircleArrowUp, Page::Updates, cx),
                 self.nav_item("Install apps", IconName::Download, Page::Install, cx),
             ])))
-            .child(SidebarGroup::new("System").child(SidebarMenu::new().children([
+            .child(SidebarGroup::new("System").child(SidebarMenu::new().gap(px(2.)).children([
                 self.nav_item("PC Health", IconName::Activity, Page::Health, cx),
                 self.nav_item("Tweaks", IconName::SlidersHorizontal, Page::Tweaks, cx),
                 self.nav_item("Right-click menu", IconName::SquareMousePointer, Page::CtxMenu, cx),
@@ -718,18 +755,25 @@ impl CharonApp {
                     v_flex()
                         .w_full()
                         .gap_1()
-                        .child(h_flex().gap_2().items_center().child(Icon::new(IconName::HardDrive).small()).child(div().text_sm().child("Drive C:")))
-                        .child(Progress::new("c-usage").value(used as f32 * 100. / c.total.max(1) as f32))
-                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!("{} free of {}", fmt_size(c.free), fmt_size(c.total)))),
+                        .child(h_flex().gap_2().items_center().child(Icon::new(IconName::HardDrive).small()).child(div().text_size(ui::SM).child("Drive C:")))
+                        .child({
+                            let share = used as f32 / c.total.max(1) as f32;
+                            let theme = cx.theme();
+                            ui::meter(share, if share > 0.9 { theme.warning } else { theme.primary }, cx)
+                        })
+                        .child(div().text_size(ui::XS).text_color(cx.theme().muted_foreground).child(format!("{} free of {}", fmt_size(c.free), fmt_size(c.total)))),
                 )
             }))
     }
 
     fn header(&self, title: &str, subtitle: &str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         v_flex()
-            .gap_1()
-            .child(div().text_2xl().font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(subtitle.to_string()))
+            .flex_none()
+            .px_5()
+            .pt_4()
+            .pb_1()
+            .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).child(title.to_string()))
+            .child(div().truncate().text_size(ui::SM).text_color(cx.theme().muted_foreground).child(subtitle.to_string()))
     }
 
     fn banner(&self, icon: IconName, text: &'static str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -737,14 +781,14 @@ impl CharonApp {
         h_flex()
             .gap_3()
             .items_center()
-            .px_4()
-            .py_3()
+            .px_3()
+            .py_2()
             .rounded(theme.radius_lg)
             .border_1()
-            .border_color(theme.warning)
+            .border_color(theme.warning.opacity(0.5))
             .bg(theme.warning.opacity(0.08))
             .child(Icon::new(icon).text_color(theme.warning))
-            .child(div().flex_1().min_w_0().text_sm().child(text))
+            .child(div().flex_1().min_w_0().text_size(ui::SM).child(text))
     }
 
     fn drive_picker(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -752,10 +796,11 @@ impl CharonApp {
             .gap_2()
             .items_center()
             .flex_wrap()
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child("Move to"))
+            .child(div().text_size(ui::SM).text_color(cx.theme().muted_foreground).child("Move to"))
             .children(self.drives.iter().map(|d| {
                 let letter = d.letter;
-                let label = if d.label.is_empty() { format!("{letter}:  {} free", fmt_size(d.free)) } else { format!("{letter}: {}  ·  {} free", d.label, fmt_size(d.free)) };
+                let label = format!("{letter}:  {} free", fmt_size(d.free));
+                let name = if d.label.is_empty() { format!("Drive {letter}:") } else { format!("{} ({letter}:)", d.label) };
                 let chosen = self.target == Some(letter);
                 let button = Button::new(SharedString::from(format!("drive-{letter}")));
                 let button = if chosen { button.primary() } else { button.outline() };
@@ -763,31 +808,12 @@ impl CharonApp {
                     .small()
                     .icon(Icon::new(if chosen { IconName::CircleCheck } else { IconName::HardDrive }))
                     .label(label)
-                    .selected(chosen)
+                    .tooltip(name)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.target = Some(letter);
                         cx.notify();
                     }))
             }))
-            .child(
-                Button::new("refresh").small().ghost().icon(Icon::new(IconName::RefreshCw)).tooltip("Refresh").on_click(cx.listener(|this, _, _, cx| {
-                    this.shared.lock().unwrap().sizes.clear();
-                    this.refresh();
-                    cx.notify();
-                })),
-            )
-            .when(self.page == Page::Programs, |d| {
-                d.child(
-                    Button::new("move-folder")
-                        .small()
-                        .ghost()
-                        .icon(Icon::new(IconName::FolderOpen))
-                        .label("Move any folder…")
-                        .tooltip("Pick any big folder, for example a games or AI models folder, and move it the same safe way")
-                        .disabled(self.busy() || !self.admin)
-                        .on_click(cx.listener(|this, _, window, cx| this.pick_folder_to_move(window, cx))),
-                )
-            })
     }
 
     fn confirm_forget(&mut self, rec: MoveRecord, window: &mut Window, cx: &mut Context<Self>) {
@@ -862,20 +888,16 @@ impl CharonApp {
             .gap_3()
             .items_center()
             .px_4()
-            .py_3()
-            .rounded(theme.radius_lg)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.background.opacity(0.55))
+            .py(px(10.))
             .child(Icon::new(icon).text_color(theme.muted_foreground))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().truncate().font_weight(FontWeight::MEDIUM).child(title))
-                    .child(div().truncate().text_xs().text_color(theme.muted_foreground).child(subtitle)),
+                    .child(div().truncate().text_size(ui::SM).font_weight(FontWeight::MEDIUM).child(title))
+                    .child(div().truncate().text_size(ui::XS).text_color(theme.muted_foreground).child(subtitle)),
             )
-            .child(div().text_sm().text_color(theme.muted_foreground).child(right))
+            .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(right))
             .child(action)
     }
 
@@ -908,7 +930,7 @@ impl CharonApp {
                 let it = item.clone();
                 let button = Button::new(SharedString::from(format!("move-{}", item.path.display())))
                     .small()
-                    .primary()
+                    .outline()
                     .label("Move")
                     .icon(Icon::new(IconName::ArrowRight))
                     .tooltip(tooltip)
@@ -923,8 +945,28 @@ impl CharonApp {
             .flex_1()
             .min_h_0()
             .gap_3()
-            .child(h_flex().gap_3().items_center().child(div().w(px(320.)).child(gpui_kit::component::input::Input::new(&self.file_filter).prefix(Icon::new(IconName::Search).small()).cleanable(true))).child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("{shown} of {}", items.len()))))
-            .child(div().id("item-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows).children(no_match)))
+            .child(h_flex().gap_3().items_center().child(ui::search_box(&self.file_filter)).child(div().text_size(ui::SM).text_color(cx.theme().muted_foreground).child(format!("{shown} of {}", items.len())))
+            .child(div().flex_1())
+            .when(self.page == Page::Programs, |d| {
+                d.child(
+                    Button::new("move-folder")
+                        .small()
+                        .ghost()
+                        .icon(Icon::new(IconName::FolderOpen))
+                        .label("Move any folder…")
+                        .tooltip("Pick any big folder, for example a games or AI models folder, and move it the same safe way")
+                        .disabled(self.busy() || !self.admin)
+                        .on_click(cx.listener(|this, _, window, cx| this.pick_folder_to_move(window, cx))),
+                )
+            })
+            .child(
+                Button::new("refresh").small().ghost().icon(Icon::new(IconName::RefreshCw)).tooltip("Refresh").on_click(cx.listener(|this, _, _, cx| {
+                    this.shared.lock().unwrap().sizes.clear();
+                    this.refresh();
+                    cx.notify();
+                })),
+            ))
+            .child(div().id("item-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().children(ui::list_panel(rows, cx)).children(no_match)))
             .into_any_element()
     }
 
@@ -937,7 +979,7 @@ impl CharonApp {
             return empty_state(IconName::ArrowLeftRight, "Nothing moved yet", "Pick a program or game, choose a drive and press Move. Everything you move shows up here, ready to move back.", Some(go.into_any_element()), cx);
         }
         let freed: u64 = self.moves.iter().filter(|r| drives::letter_of(&r.source) != drives::letter_of(&r.dest)).map(|r| r.bytes).sum();
-        let summary = div().text_sm().text_color(cx.theme().muted_foreground).child(format!(
+        let summary = div().text_size(ui::SM).text_color(cx.theme().muted_foreground).child(format!(
             "{} moved · {} freed on the drives they came from",
             if self.moves.len() == 1 { "1 thing".to_string() } else { format!("{} things", self.moves.len()) },
             fmt_size(freed)
@@ -1015,7 +1057,7 @@ impl CharonApp {
                 path_menu(self.row(icon, r.name.clone(), format!("{}  →  {}", r.source.display(), r.dest.display()), status, actions, cx), r.dest.clone())
             })
             .collect();
-        v_flex().flex_1().min_h_0().gap_3().child(summary).child(div().id("moved-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().children(rows))).into_any_element()
+        v_flex().flex_1().min_h_0().gap_3().child(summary).child(div().id("moved-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().children(ui::list_panel(rows, cx)))).into_any_element()
     }
 
     fn job_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -1031,17 +1073,17 @@ impl CharonApp {
         Some(
             v_flex()
                 .gap_2()
-                .p_4()
+                .p_3()
                 .rounded(theme.radius_lg)
                 .border_1()
                 .border_color(theme.primary)
-                .bg(theme.background.opacity(0.7))
+                .bg(theme.group_box)
                 .child(
                     h_flex()
                         .gap_3()
                         .items_center()
                         .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(title))
-                        .child(div().text_xs().text_color(theme.muted_foreground).child(progress_line(pct, elapsed)))
+                        .child(div().text_size(ui::XS).text_color(theme.muted_foreground).child(progress_line(pct, elapsed)))
                         .child(
                             Button::new("cancel-job")
                                 .small()
@@ -1053,26 +1095,43 @@ impl CharonApp {
                         ),
                 )
                 .child(if pct < 0. { Progress::new("job-progress").loading(true) } else { Progress::new("job-progress").value(pct) })
-                .child(div().text_xs().text_color(theme.muted_foreground).truncate().child(text)),
+                .child(div().text_size(ui::XS).text_color(theme.muted_foreground).truncate().child(text)),
         )
     }
 
     fn about(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
-        let p = |t: &str| div().text_sm().child(t.to_string());
-        let current = saved_theme();
+        let p = |t: &str| div().text_size(ui::SM).child(t.to_string());
+        let saved = saved_theme();
+        let (current, colors) = split_theme(&saved);
+        let colors = ui::THEMES.iter().find(|(n, _)| *n == colors).unwrap_or(&ui::THEMES[0]).0;
+        let (foreground, border, dark) = (cx.theme().foreground, cx.theme().border, cx.theme().is_dark());
+        let mode = current.to_string();
+        let swatches: Vec<_> = ui::THEMES.iter().map(|&(name, c)| {
+            let (on, mode) = (name == colors, mode.clone());
+            Button::new(SharedString::from(format!("colors-{name}")))
+                .outline()
+                .selected(on)
+                .when(on, |b| b.border_color(foreground))
+                .when(!on, |b| b.border_color(border))
+                .child(div().size(px(14.)).rounded_full().bg(rgb(u32::from_str_radix(&c[if dark { 0 } else { 3 }][1..], 16).unwrap_or(0))))
+                .child(name)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    save_theme(&format!("{mode} {name}"), cx);
+                    cx.notify();
+                }))
+        }).collect();
         let theme_buttons = ["system", "light", "dark"].map(|choice| {
             let label = match choice {
                 "light" => "Light",
                 "dark" => "Dark",
                 _ => "Same as Windows",
             };
-            let b = Button::new(SharedString::from(format!("theme-{choice}"))).small().label(label);
-            let b = if current == choice { b.primary() } else { b.outline() };
-            b.on_click(cx.listener(move |_, _, _, cx| {
-                save_theme(choice, cx);
+            let b = Button::new(SharedString::from(format!("theme-{choice}"))).label(label).on_click(cx.listener(move |_, _, _, cx| {
+                save_theme(&format!("{choice} {colors}"), cx);
                 cx.notify();
-            }))
+            }));
+            (b, current == choice)
         });
         let auto = *self.auto_clean.lock().unwrap();
         if auto.is_none() && !self.auto_clean_checking.swap(true, Ordering::Relaxed) {
@@ -1093,23 +1152,23 @@ impl CharonApp {
         v_flex()
             .gap_3()
             .max_w(px(640.))
-            .child(settings_card("Appearance", h_flex().gap_2().children(theme_buttons), cx))
+            .child(settings_card("Appearance", v_flex().gap_3().child(ui::tab_strip(theme_buttons, cx)).child(h_flex().gap_2().flex_wrap().children(swatches)), cx))
             .child(settings_card("Automatic cleanup", v_flex().gap_2().child(
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(v_flex().flex_1().min_w_0().child(div().text_sm().child("Clean junk every Sunday")).child(div().text_xs().text_color(muted).child(format!(
+                    .child(v_flex().flex_1().min_w_0().child(div().text_size(ui::SM).child("Clean junk every Sunday")).child(div().text_size(ui::XS).text_color(muted).child(format!(
                         "Temp files and caches that are ticked by default on the Cleanup page. Never the Recycle Bin or system settings. Log: {}",
                         charon_core::cleanup::auto_log().display()
                     ))))
                     .child(auto_switch),
             )
-            .children(last_auto_clean().map(|t| div().text_xs().text_color(muted).child(t))), cx))
+            .children(last_auto_clean().map(|t| div().text_size(ui::XS).text_color(muted).child(t))), cx))
             .child(settings_card("Shortcuts", v_flex().gap_2().children([("Start menu", charon_core::shortcut::start_menu()), ("Desktop", charon_core::shortcut::desktop())].into_iter().map(|(name, lnk)| {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(div().flex_1().text_sm().child(if name == "Desktop" { "Shortcut on the desktop" } else { "Show Charon in the Start menu" }))
+                    .child(div().flex_1().text_size(ui::SM).child(if name == "Desktop" { "Shortcut on the desktop" } else { "Show Charon in the Start menu" }))
                     .child(gpui_kit::component::switch::Switch::new(SharedString::from(format!("lnk-{name}"))).checked(lnk.exists()).on_change(cx.listener(move |_, v: &bool, window, cx| {
                         let r = match std::env::current_exe() {
                             Ok(exe) if *v => charon_core::shortcut::create(&lnk, &exe),
@@ -1130,7 +1189,7 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(v_flex().flex_1().min_w_0().child(div().text_sm().child("Charon in Explorer's right-click menu")).child(div().text_xs().text_color(muted).child("\"Check hash with Charon\" on files and \"Move to another drive with Charon\" on folders. On Windows 11 they're under Show more options.")))
+                    .child(v_flex().flex_1().min_w_0().child(div().text_size(ui::SM).child("Charon in Explorer's right-click menu")).child(div().text_size(ui::XS).text_color(muted).child("\"Check hash with Charon\" on files and \"Move to another drive with Charon\" on folders. On Windows 11 they're under Show more options.")))
                     .child(gpui_kit::component::switch::Switch::new("shellmenu").checked(charon_core::shellmenu::installed(base)).on_change(cx.listener(move |_, v: &bool, window, cx| {
                         let r = match std::env::current_exe() {
                             Ok(exe) if *v => charon_core::shellmenu::install(base, &exe),
@@ -1149,19 +1208,19 @@ impl CharonApp {
                 "Keyboard",
                 v_flex().gap_1().children(
                     [("Ctrl+F", "Search the page"), ("Ctrl+1 … Ctrl+9", "Programs, Epic Games, Moved, Disk Analyzer, Duplicates, Cleanup, Uninstaller, Startup, Updates"), ("Ctrl+,", "Settings"), ("Shift+F10", "Right-click menu of the focused row")]
-                        .map(|(k, what)| h_flex().gap_3().items_start().child(div().w(px(120.)).flex_none().text_sm().font_weight(FontWeight::MEDIUM).child(k)).child(div().flex_1().min_w_0().text_sm().text_color(muted).child(what))),
+                        .map(|(k, what)| h_flex().gap_3().items_start().child(div().w(px(120.)).flex_none().text_size(ui::SM).font_weight(FontWeight::MEDIUM).child(k)).child(div().flex_1().min_w_0().text_size(ui::SM).text_color(muted).child(what))),
                 ),
                 cx,
             ))
             .child(div().h(px(4.)))
-            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("How Charon works"))
+            .child(div().text_size(ui::SM).font_weight(FontWeight::MEDIUM).child("How Charon works"))
             .child(p("Charon moves a program's folder to another drive, then leaves a link (a Windows junction) at the old place. Windows, shortcuts, updaters and uninstallers keep using the old path, and the link sends them to the new drive. The space is freed on C:."))
             .child(p("Every move copies the files first, checks each one, and only then deletes the original. If anything fails, Charon puts everything back. If your PC turns off mid-move, Charon finishes or undoes it the next time it starts."))
             .child(p("Close a program before moving it. Keep the target drive connected: a program on a removed drive won't start until the drive is back."))
             .child(p("Charon never moves Windows' own folders or Microsoft Store apps (use Settings › Apps for those)."))
             .child(p("Anything Charon deletes for you (uninstall leftovers, duplicates, files in the Disk Analyzer) goes to the Recycle Bin, and registry keys are saved to a .reg backup first. Cleanup is the exception: caches and temp files are deleted for good, which is what frees the space."))
             .child(p("Tweaks and Startup changes are switches: flip them back any time."))
-            .child(div().text_xs().text_color(muted).child(format!("Version {} · Saved moves: {} · Registry backups: {}", env!("CARGO_PKG_VERSION"), self.store.path().display(), charon_core::uninstall::backup_dir().display())))
+            .child(div().text_size(ui::XS).text_color(muted).child(format!("Version {} · Saved moves: {} · Registry backups: {}", env!("CARGO_PKG_VERSION"), self.store.path().display(), charon_core::uninstall::backup_dir().display())))
             .child(h_flex().gap_2().child({
                 let dir = self.store.path().parent().map(|p| p.to_path_buf()).unwrap_or_default();
                 Button::new("open-records").small().outline().icon(Icon::new(IconName::FolderOpen)).label("Open Charon's records").on_click(move |_, _, _| {
@@ -1177,7 +1236,8 @@ impl CharonApp {
 }
 
 impl Render for CharonApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.narrow = window.viewport_size().width < px(960.);
         let (title, subtitle) = match self.page {
             Page::Programs => ("Programs", "Folders in Program Files, biggest first. Pick a drive, then press Move."),
             Page::Games => ("Epic Games", "Games installed with the Epic Games Launcher, which has no move option of its own."),
@@ -1220,6 +1280,8 @@ impl Render for CharonApp {
             .track_focus(&self.keys)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
+            .text_size(ui::MD)
+            .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.sidebar(cx))
             .child(
@@ -1227,10 +1289,8 @@ impl Render for CharonApp {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .px_8()
-                    .pt_6()
-                    .gap_4()
                     .child(self.header(title, subtitle, cx))
+                    .child(v_flex().flex_1().min_h_0().px_5().pt_4().gap_3()
                     .children(update_banner)
                     .when(!self.admin && self.page != Page::About, |this| {
                         this.child(self.banner(IconName::ShieldAlert, "Charon is not running as administrator, so it can't change Program Files. Right-click Charon and choose Run as administrator.", cx))
@@ -1240,7 +1300,7 @@ impl Render for CharonApp {
                     })
                     .when_some(job, |this, card| this.child(card))
                     .when(show_picker, |this| this.child(self.drive_picker(cx)))
-                    .child(content),
+                    .child(content)),
             )
     }
 }
@@ -1351,23 +1411,16 @@ pub(crate) fn empty_state(icon: IconName, title: impl Into<SharedString>, hint: 
         .py_16()
         .gap_2()
         .items_center()
-        .child(div().flex().items_center().justify_center().size_12().mb_2().rounded_full().bg(theme.secondary).child(Icon::new(icon).text_color(theme.muted_foreground)))
-        .child(div().text_base().font_weight(FontWeight::MEDIUM).child(title.into()))
-        .child(div().max_w(px(440.)).text_sm().text_center().text_color(theme.muted_foreground).child(hint.into()))
+        .child(div().flex().items_center().justify_center().size(px(52.)).mb_2().rounded(theme.radius_lg).border_1().border_color(theme.border).bg(theme.group_box).child(Icon::new(icon).text_color(theme.muted_foreground)))
+        .child(div().text_size(ui::MD).font_weight(FontWeight::MEDIUM).child(title.into()))
+        .child(div().max_w(px(440.)).text_size(ui::SM).text_center().text_color(theme.muted_foreground).child(hint.into()))
         .children(action.map(|a| div().mt_2().child(a)))
         .into_any_element()
 }
 
 /// A titled, bordered group on the Settings page (same look as the Tweaks cards).
 fn settings_card(title: &str, body: impl IntoElement, cx: &App) -> Div {
-    let theme = cx.theme();
-    v_flex()
-        .gap_3()
-        .p_4()
-        .rounded(theme.radius_lg)
-        .border_1()
-        .border_color(theme.border)
-        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(title.to_uppercase()))
+    ui::panel(title, cx)
         .child(body)
 }
 

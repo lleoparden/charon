@@ -83,20 +83,17 @@ impl CharonApp {
                 let row = h_flex()
                     .gap_3()
                     .items_center()
-                    .px_4()
-                    .py_3()
-                    .rounded(theme.radius_lg)
-                    .border_1()
-                    .border_color(theme.border)
+                    .px_3()
+                    .py_2()
                     .child(Icon::new(if ext { IconName::Puzzle } else { IconName::SquareMousePointer }).text_color(theme.muted_foreground))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(name))
-                            .child(div().text_xs().text_color(theme.muted_foreground).truncate().child(format!("{}{}  ·  {places}", if who.is_empty() { String::new() } else { format!("{who}  ·  ") }, if ext { "extension" } else { "menu item" }))),
+                            .child(div().text_size(ui::SM).font_weight(FontWeight::MEDIUM).truncate().child(name))
+                            .child(div().text_size(ui::XS).text_color(theme.muted_foreground).truncate().child(format!("{}{}  ·  {places}", if who.is_empty() { String::new() } else { format!("{who}  ·  ") }, if ext { "extension" } else { "menu item" }))),
                     )
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(if enabled { "Shown" } else { "Hidden" }))
+                    .child(div().text_size(ui::XS).text_color(theme.muted_foreground).child(if enabled { "Shown" } else { "Hidden" }))
                     .child(Switch::new(SharedString::from(format!("ctx-{i}"))).checked(enabled).on_change(cx.listener(move |this, v: &bool, _, cx| this.toggle_ctx(group.clone(), *v, cx))));
                 if path.exists() { path_menu(row, path) } else { row.into_any_element() }
             })
@@ -110,7 +107,7 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(format!("{on} of {total} shown. Hiding one doesn't uninstall anything; switch it back on any time.")))
+                    .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(format!("{on} of {total} shown. Hiding one doesn't uninstall anything; switch it back on any time.")))
                     .child(Button::new("ctx-refresh").small().ghost().icon(Icon::new(IconName::RefreshCw)).tooltip("Look again").on_click(cx.listener(|this, _, _, cx| {
                         this.load_ctxmenu();
                         cx.notify();
@@ -121,12 +118,12 @@ impl CharonApp {
                     h_flex()
                         .gap_3()
                         .items_center()
-                        .child(div().text_sm().child("Extensions change after Explorer restarts."))
+                        .child(div().text_size(ui::SM).child("Extensions change after Explorer restarts."))
                         .child(Button::new("ctx-restart").small().outline().label("Restart Explorer").disabled(test_root().is_some()).on_click(cx.listener(|this, _, window, cx| this.confirm_restart_explorer(window, cx)))),
                 )
             })
-            .children(self.ctxmenu.error.clone().map(|e| div().text_sm().text_color(theme.danger).child(e)))
-            .child(div().id("ctx-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().pb_4().when(total == 0, |d| d.child(empty_state(IconName::SquareMousePointer, "Nothing added", "No program has added entries to Explorer's right-click menu. Windows' own entries aren't listed, so they can't be hidden by mistake.", None, cx))).children(rows)))
+            .children(self.ctxmenu.error.clone().map(|e| div().text_size(ui::SM).text_color(theme.danger).child(e)))
+            .child(div().id("ctx-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().when(total == 0, |d| d.child(empty_state(IconName::SquareMousePointer, "Nothing added", "No program has added entries to Explorer's right-click menu. Windows' own entries aren't listed, so they can't be hidden by mistake.", None, cx))).children(ui::list_panel(rows, cx))))
             .into_any_element()
     }
 }

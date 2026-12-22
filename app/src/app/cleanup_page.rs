@@ -117,11 +117,8 @@ impl CharonApp {
                     .w_full()
                     .gap_3()
                     .items_center()
-                    .px_4()
-                    .py_3()
-                    .rounded(theme.radius_lg)
-                    .border_1()
-                    .border_color(theme.border)
+                    .px_3()
+                    .py_2()
                     .child(
                         Checkbox::new(SharedString::from(format!("junk-{}", t.id))).checked(on && !locked).disabled(locked || busy).on_change(cx.listener(move |this, v: &bool, _, cx| {
                             if let Some(c) = this.cleanup.chosen.get_mut(i) {
@@ -134,9 +131,9 @@ impl CharonApp {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(t.name))
-                            .child(div().text_xs().text_color(theme.muted_foreground).child(t.about))
-                            .child(div().id(SharedString::from(format!("junk-more-{i}"))).text_xs().text_color(theme.primary).cursor_pointer().child(if self.cleanup.open == Some(i) { "Hide folders" } else { "Show folders" }).on_click(cx.listener(move |this, _, _, cx| {
+                            .child(div().text_size(ui::SM).font_weight(FontWeight::MEDIUM).child(t.name))
+                            .child(div().text_size(ui::XS).text_color(theme.muted_foreground).child(t.about))
+                            .child(div().id(SharedString::from(format!("junk-more-{i}"))).text_size(ui::XS).text_color(theme.link).cursor_pointer().child(if self.cleanup.open == Some(i) { "Hide folders" } else { "Show folders" }).on_click(cx.listener(move |this, _, _, cx| {
                                 this.cleanup.open = if this.cleanup.open == Some(i) { None } else { Some(i) };
                                 cx.notify();
                             })))
@@ -148,10 +145,10 @@ impl CharonApp {
                                     cleanup::Kind::Hibernation => vec!["C:\\hiberfil.sys (via powercfg)".into()],
                                     cleanup::Kind::ComponentStore => vec!["C:\\Windows\\WinSxS (via DISM)".into()],
                                 };
-                                d.children(if dirs.is_empty() { vec!["None of its folders exist on this PC.".to_string()] } else { dirs }.into_iter().map(|p| div().text_xs().text_color(theme.muted_foreground).child(p)))
+                                d.children(if dirs.is_empty() { vec!["None of its folders exist on this PC.".to_string()] } else { dirs }.into_iter().map(|p| div().text_size(ui::XS).text_color(theme.muted_foreground).child(p)))
                             }),
                     )
-                    .child(div().w(px(100.)).text_sm().text_right().text_color(if locked { theme.muted_foreground } else { theme.foreground }).child(size))
+                    .child(div().w(px(100.)).text_size(ui::SM).text_right().text_color(if locked { theme.muted_foreground } else { theme.foreground }).child(size))
                     .into_any_element()
             })
             .collect();
@@ -164,7 +161,7 @@ impl CharonApp {
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(div().text_sm().text_color(theme.muted_foreground).child(if measuring { "Measuring…".to_string() } else { format!("{} can be cleaned", fmt_size(total)) }))
+                    .child(div().text_size(ui::SM).text_color(theme.muted_foreground).child(if measuring { "Measuring…".to_string() } else { format!("{} can be cleaned", fmt_size(total)) }))
                     .child(Button::new("junk-refresh").small().ghost().icon(Icon::new(IconName::RefreshCw)).tooltip("Measure again").disabled(busy).on_click(cx.listener(|this, _, _, cx| {
                         this.measure_junk();
                         cx.notify();
@@ -182,7 +179,7 @@ impl CharonApp {
                         cx.notify();
                     }))),
             )
-            .child(div().id("junk-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().gap_2().children(rows)))
+            .child(div().id("junk-list").flex_1().min_h_0().overflow_y_scroll().child(v_flex().children(ui::list_panel(rows, cx))))
             .child(
                 h_flex().pb_4().child(
                     Button::new("clean-now")
