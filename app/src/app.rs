@@ -145,6 +145,8 @@ pub struct CharonApp {
     moves: Vec<MoveRecord>,
     drives: Vec<Drive>,
     target: Option<char>,
+    /// Programs and Epic Games show only what is on this drive (None: all).
+    from: Option<char>,
     admin: bool,
     epic_running: bool,
     shared: Arc<Mutex<Shared>>,
@@ -297,6 +299,7 @@ impl CharonApp {
             moves: Vec::new(),
             drives: Vec::new(),
             target: None,
+            from: None,
             admin: false,
             epic_running: false,
             shared,
@@ -903,10 +906,25 @@ impl CharonApp {
 
     fn item_list(&self, items: &[Item], icon: IconName, empty: &str, cx: &mut Context<Self>) -> AnyElement {
         if items.is_empty() {
-            return empty_state(icon, empty.to_string(), "Charon looks in Program Files and in the Epic Games Launcher's list. To move any other folder, use Move any folder above.", None, cx);
+            return empty_state(icon, empty.to_string(), "Charon looks in Program Files on every drive and in the Epic Games Launcher's list. To move any other folder, use Move any folder above.", None, cx);
         }
         let q = self.file_query.lock().unwrap().clone();
-        let mut sorted: Vec<(Item, Option<u64>)> = items.iter().filter(|i| q.is_empty() || i.name.to_lowercase().contains(&q) || i.path.to_string_lossy().to_lowercase().contains(&q)).map(|i| (i.clone(), self.size_of(&i.path))).collect();
+        let mut on: Vec<char> = items.iter().filter_map(|i| drives::letter_of(&i.path)).collect();
+        on.sort_unstable();
+        on.dedup();
+        let from = self.from.filter(|d| on.contains(d)); // a drive that no longer has any counts as "all"
+        let drive_tabs = (on.len() > 1).then(|| {
+            let tabs = std::iter::once(None).chain(on.iter().copied().map(Some)).map(|d| {
+                let label = d.map(|d| format!("{d}:")).unwrap_or_else(|| "All".into());
+                let b = Button::new(SharedString::from(format!("from-{label}"))).label(label).tooltip(if d.is_some() { "Show only what is on this drive" } else { "Show every drive" }).on_click(cx.listener(move |this, _, _, cx| {
+                    this.from = d;
+                    cx.notify();
+                }));
+                (b, from == d)
+            }).collect::<Vec<_>>();
+            ui::tab_strip(tabs, cx)
+        });
+        let mut sorted: Vec<(Item, Option<u64>)> = items.iter().filter(|i| from.is_none() || drives::letter_of(&i.path) == from).filter(|i| q.is_empty() || i.name.to_lowercase().contains(&q) || i.path.to_string_lossy().to_lowercase().contains(&q)).map(|i| (i.clone(), self.size_of(&i.path))).collect();
         sorted.sort_by(|a, b| b.1.unwrap_or(0).cmp(&a.1.unwrap_or(0)).then_with(|| a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase())));
         let busy = self.busy();
         let target = self.target;
@@ -931,8 +949,10 @@ impl CharonApp {
                 let button = Button::new(SharedString::from(format!("move-{}", item.path.display())))
                     .small()
                     .outline()
-                    .label("Move")
-                    .icon(Icon::new(IconName::ArrowRight))
+                    .map(|b| match target.filter(|_| same_drive) {
+                        Some(t) => b.label(format!("Already on {t}:")),
+                        None => b.label("Move").icon(Icon::new(IconName::ArrowRight)),
+                    })
                     .tooltip(tooltip)
                     .disabled(busy || target.is_none() || same_drive || needs_admin)
                     .on_click(cx.listener(move |this, _, window, cx| this.confirm_move(it.clone(), window, cx)));
@@ -945,7 +965,7 @@ impl CharonApp {
             .flex_1()
             .min_h_0()
             .gap_3()
-            .child(h_flex().gap_3().items_center().child(ui::search_box(&self.file_filter)).child(div().text_size(ui::SM).text_color(cx.theme().muted_foreground).child(format!("{shown} of {}", items.len())))
+            .child(h_flex().gap_3().items_center().flex_wrap().child(ui::search_box(&self.file_filter)).children(drive_tabs).child(div().text_size(ui::SM).text_color(cx.theme().muted_foreground).child(format!("{shown} of {}", items.len())))
             .child(div().flex_1())
             .when(self.page == Page::Programs, |d| {
                 d.child(
@@ -1239,7 +1259,7 @@ impl Render for CharonApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.narrow = window.viewport_size().width < px(960.);
         let (title, subtitle) = match self.page {
-            Page::Programs => ("Programs", "Folders in Program Files, biggest first. Pick a drive, then press Move."),
+            Page::Programs => ("Programs", "Program folders on all your drives, biggest first. Pick a drive, then press Move."),
             Page::Games => ("Epic Games", "Games installed with the Epic Games Launcher, which has no move option of its own."),
             Page::Moved => ("Moved", "Everything Charon has moved. Move something back any time."),
             Page::Analyzer => ("Disk Analyzer", "See what fills your drives: folders by size, a map of the space, the biggest files and file types."),
@@ -1256,7 +1276,7 @@ impl Render for CharonApp {
             Page::About => ("Settings", "How Charon looks, how it keeps your files safe, and where it keeps its records."),
         };
         let content: AnyElement = match self.page {
-            Page::Programs => self.item_list(&self.programs, IconName::Package, "No programs found in Program Files.", cx),
+            Page::Programs => self.item_list(&self.programs, IconName::Package, "No programs found.", cx),
             Page::Games => self.item_list(&self.games, IconName::Gamepad2, "No Epic Games games found.", cx),
             Page::Moved => self.moved_list(cx),
             Page::Analyzer => self.analyzer_page(cx),

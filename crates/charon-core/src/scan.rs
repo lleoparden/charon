@@ -9,16 +9,36 @@ pub struct Program {
     pub path: PathBuf,
 }
 
-/// `C:\Program Files`, `C:\Program Files (x86)` and the per-user
-/// `%LOCALAPPDATA%\Programs` (Discord, VS Code, ...), whichever exist.
+/// `C:\Program Files`, `C:\Program Files (x86)`, the per-user `%LOCALAPPDATA%\Programs`
+/// (Discord, VS Code, ...) and the program folders on other fixed drives, whichever exist.
 pub fn program_roots() -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         roots.push(PathBuf::from(local).join("Programs"));
     }
+    let system = std::env::var_os("SystemDrive").and_then(|d| crate::drives::letter_of(Path::new(&d))).unwrap_or('C');
+    for d in crate::drives::list().into_iter().filter(|d| !d.removable && d.letter != system) {
+        roots.extend(drive_roots(Path::new(&format!("{}:\\", d.letter))));
+    }
     roots.retain(|p| p.is_dir());
     roots.dedup();
     roots
+}
+
+/// Program folders at the top of a drive that isn't Windows' own.
+const DRIVE_ROOTS: &[&str] = &["Program Files", "Program Files (x86)", "Programs"];
+
+fn drive_roots(drive: &Path) -> Vec<PathBuf> {
+    // A second Windows lives here: its programs know their folders by other drive letters.
+    if drive.join(r"Windows\System32").is_dir() {
+        return Vec::new();
+    }
+    DRIVE_ROOTS.iter().map(|n| drive.join(n)).filter(|p| p.is_dir()).collect()
+}
+
+/// `E:\Program Files` itself, on any drive: holds many programs, so it's never moved or deleted whole.
+pub fn is_drive_root_folder(path: &Path) -> bool {
+    path.parent().is_some_and(|p| p.parent().is_none()) && path.file_name().is_some_and(|n| DRIVE_ROOTS.iter().any(|r| n.eq_ignore_ascii_case(r)))
 }
 
 /// Whether any folder the user picks may be moved: a real folder, not part of
@@ -142,6 +162,21 @@ mod tests {
         assert!(can_move(&link).is_err(), "links are not moved again");
         fs::remove_dir(&link).unwrap();
         assert!(program_roots().iter().all(|r| r.is_dir()));
+    }
+
+    #[test]
+    fn finds_program_folders_on_other_drives() {
+        let t = tempfile::tempdir().unwrap();
+        for d in [r"Program Files\App", r"Programs\Tool", "Photos"] {
+            fs::create_dir_all(t.path().join(d)).unwrap();
+        }
+        assert_eq!(drive_roots(t.path()), vec![t.path().join("Program Files"), t.path().join("Programs")]);
+        fs::create_dir_all(t.path().join(r"Windows\System32")).unwrap();
+        assert!(drive_roots(t.path()).is_empty(), "another Windows is left alone");
+        assert!(is_drive_root_folder(Path::new(r"E:\program files")));
+        assert!(!is_drive_root_folder(Path::new(r"E:\Program Files\App")));
+        assert!(!is_drive_root_folder(Path::new(r"E:\Games")));
+        assert!(!crate::analyzer::can_delete(Path::new(r"E:\Program Files")));
     }
 
     #[test]

@@ -127,7 +127,8 @@ fn off_limits(path: &Path, name: &str) -> bool {
         Some("users") if path.components().count() == 4 => return true, // a whole profile
         _ => {}
     }
-    (["ProgramFiles", "ProgramFiles(x86)"].iter().any(|v| child_of(v)) && crate::scan::is_blocked(name))
+    crate::scan::is_drive_root_folder(path)
+        || ((["ProgramFiles", "ProgramFiles(x86)"].iter().any(|v| child_of(v)) || path.parent().is_some_and(crate::scan::is_drive_root_folder)) && crate::scan::is_blocked(name))
         || inside("ProgramFiles", "WindowsApps")
         || ["Microsoft", "Package Cache", "Charon"].iter().any(|s| inside("ProgramData", s))
         || (["APPDATA", "LOCALAPPDATA"].iter().any(|v| child_of(v)) && ["microsoft", "packages"].contains(&name))
