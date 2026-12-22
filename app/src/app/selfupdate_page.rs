@@ -165,7 +165,7 @@ impl CharonApp {
             UpdState::UpToDate => "You have the latest version.".into(),
             UpdState::Available(r) => format!("Version {} is available.", r.version),
             UpdState::Downloading(v) => format!("Downloading version {v}…"),
-            UpdState::Ready(v) => format!("Version {v} is installed. It takes over the next time you open Charon."),
+            UpdState::Ready(v) => format!("Version {v} is ready for the next start."),
             UpdState::Failed(e) => format!("Couldn't check: {e}"),
         };
         let testing = test_root().is_some();
@@ -194,7 +194,7 @@ impl CharonApp {
                         let UpdState::Available(r) = state.clone() else { unreachable!() };
                         d.child(Button::new("self-update-now").small().primary().label("Update").disabled(self.busy()).on_click(cx.listener(move |this, _, window, cx| this.confirm_self_update(r.clone(), window, cx))))
                     })
-                    .child(div().text_size(ui::XS).text_color(if matches!(state, UpdState::Failed(_)) { theme.danger } else { theme.muted_foreground }).child(status)),
+                    .child(div().flex_1().min_w_0().text_size(ui::XS).text_color(if matches!(state, UpdState::Failed(_)) { theme.danger } else { theme.muted_foreground }).child(status)),
             )
             .into_any_element()
     }
