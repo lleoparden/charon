@@ -28,7 +28,10 @@ pub mod updates;
 /// A Windows tool by its full path. Charon runs as admin, often from Downloads, and a bare
 /// name would run a file planted next to charon.exe before the real tool.
 pub fn tool(exe: &str) -> std::process::Command {
-    std::process::Command::new(tool_path(exe))
+    let mut c = std::process::Command::new(tool_path(exe));
+    // Started from PowerShell 7, this points Windows PowerShell at modules it can't load.
+    c.env_remove("PSModulePath");
+    c
 }
 
 pub fn tool_path(exe: &str) -> std::path::PathBuf {
